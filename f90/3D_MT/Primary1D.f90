@@ -201,14 +201,19 @@ contains
        write(*,'(a)') '   1D primary is in development; an SFF run with a primary from file is'
        write(*,'(a)') '   available now (-E, or SFF=.true. in &forward with primary_field=''file'').'
     end if
-    write(*,'(a)') '   internal primary options: solver='//trim(p1d_cfg%solver)// &
+    if (use_sff .and. .not. primary_e_from_file) then
+       write(*,'(a)') '   internal primary options:'
+    else
+       write(*,'(a)') '   internal primary options (not used in this run):'
+    end if
+    write(*,'(a)') '     solver='//trim(p1d_cfg%solver)// &
                    ', source_convention='//trim(p1d_cfg%source_convention)// &
                    ' (-> '//trim(primary1d_convention_name(p1d_cfg))//')'// &
                    ', normalization='//trim(p1d_cfg%normalization)
     if (len_trim(p1d_cfg%source_file) > 0) then
-       write(*,'(a)') '   source: file '//trim(p1d_cfg%source_file)//' (use b: taken unmodified)'
+       write(*,'(a)') '     source: file '//trim(p1d_cfg%source_file)//' (use b: taken unmodified)'
     else
-       write(*,'(a)') '   source: MT preset (use a: two l=1 modes, rotated to the model centre)'
+       write(*,'(a)') '     source: MT preset (use a: two l=1 modes, rotated to the model centre)'
     end if
 
   end subroutine primary1d_banner

@@ -225,6 +225,10 @@ rely on. They are committed so that people and Claude read the same notes.
 - **`Primary1D` vs standalone FWD1D is not bitwise** (normwise ≤ 2e-14 on the `.esoln`, 1.7e-13 on
   the 6-digit ASCII files). The cause is compile flags: ModEM builds with `-O3`, FWD1D with
   global1d's `-O2`. The ASCII surface and Q-response files come out identical.
+- **B3 runtimes (USA 0.25°, `-E`, 3 periods, serial):** gnu about 3000–3200 s per case, Intel about
+  3600 s. Steps 0 and 2 leave B3 byte-identical on both toolchains.
+- **The banner's options lines** describe the internal primary only. In `-E`, nested or legacy runs
+  they are marked "(not used in this run)": the file primary is never rotated or rescaled.
 - **Nested-BC results differ between MPI and serial** (gnu, np=4) by about 1e-5 in Z; the nest
   gate holds for both. This is unchanged since the fix commit: the Step 2 MPI nest results are
   byte-identical to the fix commit's. Non-nested MPI runs are byte-identical to serial.
