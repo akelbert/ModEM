@@ -12,6 +12,7 @@ The plan, the list of tests and the results log are in
 | `analytic_halfspace.py` | analytic halfspace impedance for B1 |
 | `baseline_report.sh` | the Step 1 comparison report |
 | `make_reduced_template.py`, `shift_origin.py` | regenerate `data/` and the equator-centred `_E` models |
+| `check_nest.sh <runroot>/<toolchain>` | gate: the `nest_` self-nesting cases reproduce their base cases (off-diagonal Z ≤ 1e-3) |
 | `unit/run_unit_gnu.sh <buildroot> <baseline buildroot> <global1d>` | Step 0 unit tests T0.3–T0.7 |
 
 `baseline/<toolchain>/<case>.dat` holds the pristine-code responses (commit `802ba091`) that

@@ -105,8 +105,6 @@ rely on. They are committed so that people and Claude read the same notes.
   the step **and** the user has approved it.
 
 ### Still open
-- **Stale `xEdge`/`yEdge` in the grid as read** (see Findings): pre-existing; decide whether
-  `read_modelParam_ws` should rerun `setup_grid` after it reads the origin.
 - Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.
 
 ---
@@ -144,14 +142,40 @@ rely on. They are committed so that people and Claude read the same notes.
   are not committed.
 - **The grid as read by `read_modelParam` (WS format) has `xEdge`/`yEdge` without the origin.**
   `read_modelParam_ws` calls `update_airlayers` → `setup_grid` **before** it reads the origin
-  line. `grid%ox`/`oy` are set, but `xEdge(1) = 0` (USA 0.25°: `ox` = −0.574°, `xEdge(1)` = 0).
-  The solver is unaffected: `modelOperator3D` uses `copy_grid(mGrid, grid)`, and `copy_grid`
-  reruns `setup_grid`, so all metric elements are computed with the origin. But anything that
-  uses the main `grid`'s `xEdge`/`yEdge` directly sees the shifted edges. For example,
-  `create_solnVector(grid, …)` sets `e%grid => grid`, and `EMfieldInterp` locates sites in
-  `ef%grid%xEdge`. Not yet checked whether this shifts sites. It matters for SFF, because the
-  primary must be evaluated on the solver grid (`setup_global_grid` is given the solver copy in
-  T0.3).
+  line. `grid%ox`/`oy` are set, but `xEdge(1) = 0` (USA 0.25°: `ox` = −0.574°, `xEdge(1)` = 0;
+  cylinder: ox = −200 km Cartesian, 43.2° spherical). Investigated 2026-12-25:
+  - **Not affected:** the solver, metric elements, data functionals (serial and MPI), and the
+    SFF `-E` path. They all work on a `copy_grid`, which reruns `setup_grid` (`modelOperator3D`'s
+    `mGrid`, SensComp's `setGrid`). Or they re-read the grid from an `.esoln` header and run
+    `setup_grid` (`read_solnVectorMTX(grid, …)`). MPI (np=4) data are byte-identical to serial.
+  - **Affected: nested BCs** (`NESTED_BC`, fwd.ctrl's E0 file). `interpolate_BC_from_E_soln(…,
+    grid, …)` takes the boundary sample points from the main grid's `xCenter`/`xEdge`/`yEdge`
+    (`nestedEM`'s `OneSliceAtCenter`). They are shifted by (−ox, −oy) relative to `Large_Grid`,
+    which is correct.
+  - **The nested-BC path also crashes** before any of this matters: no one allocates `bAll`
+    before `unpack_BC_from_file` (serial and MPI). It segfaults in `initSolver`
+    (`bAll%combs(iTx)`), in the pristine code too.
+  - **Self-nesting test** (a model nested in its own `.esoln`; throwaway worktree
+    `ModEM-nesttest`, `bAll` allocated). Max relative difference from the original run, ZXY/ZYX:
+    Cartesian 1.7e-3/1.8e-2 with the grid as read, 8e-5/2e-5 with a `copy_grid`; spherical
+    2.2e-2/1.8e-2 against 4e-5/2e-5. The cylinder's boundary region is nearly 1D, so the effect
+    is mild here. A model with lateral structure near the edges would be hit much harder.
+  - **Fixed 2026-12-25** (separate commit, approved):
+    - `read_modelParam_ws` reruns `setup_grid` after it reads the origin and `rotdeg`.
+    - `read_modelParam_mackie` calls `setup_grid` (it never did).
+    - `unpack_BC_from_file(grid, bAll)` creates `bAll` itself. This also fixes the MPI workers on
+      the RHS-file and E0-file BC paths, where nobody allocated it.
+    - Harness: `nest_cart_cyl` and `nest_sph_cyl_U`, gated by `check_nest.sh`.
+
+    Results:
+    - All B1/B2 outputs are byte-identical to the baseline.
+    - Nest gates: gnu serial ≤ 8.3e-5; gnu MPI np=4 ≤ 2.1e-5; Intel serial ≤ 9.5e-5.
+    - The Mackie fix is compiled but untested: no test model is in that format.
+- **Debug builds can't run a case:**
+  - `-ffpe-trap=zero` stops in `update_airlayers` → `copy_grid(oldgrid, grid)` → `setup_grid`:
+    `1/dz` before the air `dz` are set.
+  - `-fcheck=pointer` stops in `update_txDict`: `size(txDict)` on an unassociated pointer.
+  - Both are harmless in release. `-fcheck=bounds` alone runs.
 - **Legacy spherical BCs (baselines, 2026-12-25):** on the cylinder model, the `-E` (nested 1D
   primary from file) runs are *worse* than the `-F` uniform-source runs vs Cartesian: ZXY 34 %,
   ZYX 11 % at 1000 s at the anomaly sites, against 4.7 % and 2.0 %. On the halfspace both are
