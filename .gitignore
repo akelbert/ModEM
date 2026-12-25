@@ -100,8 +100,11 @@ Makefile
 src/**Makefile
 out/
 build/
+build-*/
 install/
+install-*/
 debug/
+debug-*/
 *.cmake
 cmake_install.cmake
 install_manifest.txt
@@ -119,3 +122,9 @@ CMakeUserPresets.json
 .claude/
 CLAUDE.md
 git_workflow_reminder.md
+
+# SFF internal-primary test harness and its small reference data. "Testing"
+# above (case-insensitive on Windows) and *.dat/*.log would otherwise hide it.
+!/testing/
+!/testing/SFF/
+!/testing/SFF/**
