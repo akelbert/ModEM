@@ -186,7 +186,7 @@ contains
        integer, intent(in), optional        :: nPol
 
        ! local variables
-       integer				:: k,istat,iPol,nP
+       integer				:: nP
 
        if (present(place_holder)) then
             place_holder_lcl = place_holder
