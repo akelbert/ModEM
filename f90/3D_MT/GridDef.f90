@@ -4,9 +4,27 @@
 ! Belongs to SG_Basics class: staggered cartesian grid, data
 ! types defined on this grid, and operations defined on these data types. Not
 ! specific to EM problem, no dependency on outside (from other classes) modules.
+!
+! This module is shared with the global spherical codes (ModEM-global1d and the
+! global branch of ModEM, grid conventions KELBERT2006). grid_t is a SUPERSET:
+!  * the regional / Cartesian (MT-notation) description used throughout ModEM:
+!    x = north (latitude S->N in the spherical build), y = east, z = down;
+!    dx, dy, dz, xEdge, ..., origin ox/oy/oz (spherical build: SW corner, degrees);
+!  * the global (KELBERT2006) description used by ModEM-global1d (field1d,
+!    field1d_s2) and the global model parametrization (f90/GLOBAL): x = phi
+!    (longitude), y = theta (co-latitude N->S), z = radius from the Earth's
+!    centre, decreasing downward; ph, th in radians, r in km, dp, dt, dr, the
+!    Mackie-format x, y, z, and nzCrust.
+! A grid_t is in ONE of these conventions at a time (recorded in
+! coords_convention); GridCalcS's setup_global_grid builds the global view of a
+! regional spherical grid. Merged from ModEM-global1d EARTH/GridDef.f90 at
+! bb4af1b0 (create_grid -> generic, read_grid added) [AK with Claude, 2026-12-25].
 module GridDef
 
   use math_constants
+  ! only what read_grid needs: GridDef exports everything, so keep these narrow
+  use file_units, only: ioGrd, node_info
+  use utilities, only: nearest_meter, clean
   implicit none
 
   ! Very important: '=' sign has to be overloaded, since by default it is
@@ -16,9 +34,22 @@ module GridDef
      MODULE PROCEDURE copy_grid
   END INTERFACE
 
+  ! create_grid is generic: the regional/MT-notation grid takes
+  ! (Nx,Ny,NzAir,NzEarth,grid); the global (KELBERT2006) grid takes (nx,ny,nz,grid)
+  INTERFACE create_grid
+     MODULE PROCEDURE create_grid_regional
+     MODULE PROCEDURE create_grid_global
+  END INTERFACE
+
   ! Initialization routines
   public                            :: create_grid, deall_grid
   public                            :: copy_grid, setup_grid, valid_grid
+  public                            :: read_grid
+
+  ! Values of grid_t%coords_convention ('' means a regional grid in the build's own
+  ! MT notation, which is everything ModEM itself creates)
+  character(len=24), parameter      :: GRID_MT_NOTATION = ''
+  character(len=24), parameter      :: GRID_KELBERT2006 = 'KELBERT2006'
 
   ! Possible grid types for EMfield, storing the intention of use for types
   ! such as cvector, cscalar, rvector, rscalar, sparsevecc.
@@ -65,11 +96,11 @@ module GridDef
      ! dy,delY, dz, delZ are analagous arrays for other directions
      ! similarly, are dyinv and delYinv
      ! Note that the arrays are allocated dynamically
-     real (kind=prec), pointer, dimension(:)        :: dx, dy, dz
-     real (kind=prec), pointer, dimension(:)        :: dxinv, dyinv, dzinv
-     real (kind=prec), pointer, dimension(:)        :: delX, delY, delZ
-     real (kind=prec), pointer, dimension(:)        :: delXinv, delYinv, &
-     delZinv
+     real (kind=prec), pointer, dimension(:)        :: dx => null(), dy => null(), dz => null()
+     real (kind=prec), pointer, dimension(:)        :: dxinv => null(), dyinv => null(), dzinv => null()
+     real (kind=prec), pointer, dimension(:)        :: delX => null(), delY => null(), delZ => null()
+     real (kind=prec), pointer, dimension(:)        :: delXinv => null(), delYinv => null(), &
+     delZinv => null()
 
      ! Book-keeping on cumulative distances
      ! xEdge is the array for cumulative distance of the edge faces from the
@@ -78,12 +109,27 @@ module GridDef
      ! the coordinate axis with dimensions nx
      ! yEdge, yCenter, zEdge, zCenter are analagous arrays for other directions
      ! Note that the arrays are allocated dynamically
-     real (kind=prec), pointer, dimension(:)        :: xEdge, yEdge, zEdge
-     real (kind=prec), pointer, dimension(:)        :: xCenter, yCenter, &
-     zCenter
+     real (kind=prec), pointer, dimension(:)        :: xEdge => null(), yEdge => null(), zEdge => null()
+     real (kind=prec), pointer, dimension(:)        :: xCenter => null(), yCenter => null(), &
+     zCenter => null()
 
      ! total thickness of the air above
      real (kind=prec)				     :: zAirThick
+
+     ! ---- global (KELBERT2006) description; from ModEM-global1d EARTH/GridDef.f90 ----
+     ! nzCrust is the number of layers that define the thin sheet (global codes);
+     ! nz = nzAir + nzCrust + nzEarth there. Zero for every regional grid.
+     integer                                         :: nzCrust = 0
+     ! the grid in Randie Mackie's format: x(nx) intervals in longitude (radians),
+     ! y(ny+1) co-latitudes (radians), z(nz+1) radii (m); input/output only
+     real(8), pointer, dimension(:)                  :: x => null(), y => null(), z => null()
+     ! cell node coordinates, in radians (ph,th) and km (r): ph(nx+1), th(ny+1), r(nz+1)
+     real(8), pointer, dimension(:)                  :: ph => null(), th => null(), r => null()
+     ! distances between cell nodes: dp(nx), dt(ny), dr(nz)
+     real(8), pointer, dimension(:)                  :: dp => null(), dt => null(), dr => null()
+
+     ! which description this grid holds: GRID_MT_NOTATION or GRID_KELBERT2006
+     character(len=24)                               :: coords_convention = GRID_MT_NOTATION
 
      ! allocated:  .true.  all the arrays have been allocated
      logical		                             :: allocated = .false.
@@ -113,9 +159,9 @@ module GridDef
 Contains
 
   !************************************************************************
-  subroutine create_grid(Nx,Ny,NzAir,NzEarth,grid)
+  subroutine create_grid_regional(Nx,Ny,NzAir,NzEarth,grid)
     !  creates finite differences grid_t structure of
-    !  size  Nx x Ny Nz, allocates arrays
+    !  size  Nx x Ny Nz, allocates arrays (regional / MT notation)
     !
     implicit none
     integer, intent(in)				    :: Nx,Ny,NzAir,NzEarth
@@ -164,7 +210,28 @@ Contains
 
     grid%allocated = .true.
 
-  end subroutine create_grid
+  end subroutine create_grid_regional
+
+  !************************************************************************
+  subroutine create_grid_global(nx,ny,nz,grid)
+    !  creates the global (KELBERT2006) grid_t structure of size nx x ny x nz
+    !  (nx = longitude, ny = co-latitude, nz = radial), allocates arrays.
+    !  From ModEM-global1d EARTH/GridDef.f90 (create_grid).
+    implicit none
+    integer, intent(in)		        :: nx,ny,nz
+    type (grid_t), intent(inout)	    :: grid
+    integer                          :: istat
+
+    grid%nx = nx
+    grid%ny = ny
+    grid%nz = nz
+    allocate(grid%x(nx), grid%y(ny+1), grid%z(nz+1), STAT=istat)
+    allocate(grid%ph(nx+1), grid%th(ny+1), grid%r(nz+1), STAT=istat)
+    allocate(grid%dp(nx), grid%dt(ny), grid%dr(nz), STAT=istat)
+    grid%coords_convention = GRID_KELBERT2006
+    grid%allocated = .true.
+
+  end subroutine create_grid_global
 
   !************************************************************************
   subroutine update_airlayers(grid,NzAir,DzAir)
@@ -218,20 +285,49 @@ Contains
         call deall_grid(gridOut)
      endif
 
-     call create_grid(gridIn%Nx,gridIn%Ny,gridIn%NzAir, &
+     ! regional / MT-notation description
+     if (associated(gridIn%dx)) then
+        call create_grid_regional(gridIn%Nx,gridIn%Ny,gridIn%NzAir, &
              gridIn%NzEarth,gridOut)
 
-     gridOut%Dz = gridIn%Dz
-     gridOut%Dy = gridIn%Dy
-     gridOut%Dx = gridIn%Dx
-     gridOut%ox = gridIn%ox
-     gridOut%oy = gridIn%oy
-     gridOut%oz = gridIn%oz
+        gridOut%Dz = gridIn%Dz
+        gridOut%Dy = gridIn%Dy
+        gridOut%Dx = gridIn%Dx
+        gridOut%ox = gridIn%ox
+        gridOut%oy = gridIn%oy
+        gridOut%oz = gridIn%oz
 
-     gridOut%rotdeg = gridIn%rotdeg
+        gridOut%rotdeg = gridIn%rotdeg
+
+        call setup_grid(gridOut)
+     end if
+
+     ! global (KELBERT2006) description
+     if (associated(gridIn%ph)) then
+        if (.not. associated(gridIn%dx)) then
+           call create_grid_global(gridIn%nx,gridIn%ny,gridIn%nz,gridOut)
+           gridOut%nzEarth = gridIn%nzEarth
+           gridOut%nzAir = gridIn%nzAir
+        else
+           allocate(gridOut%x(size(gridIn%x)), gridOut%y(size(gridIn%y)), gridOut%z(size(gridIn%z)))
+           allocate(gridOut%ph(size(gridIn%ph)), gridOut%th(size(gridIn%th)), gridOut%r(size(gridIn%r)))
+           allocate(gridOut%dp(size(gridIn%dp)), gridOut%dt(size(gridIn%dt)), gridOut%dr(size(gridIn%dr)))
+        end if
+        gridOut%x = gridIn%x
+        gridOut%y = gridIn%y
+        gridOut%z = gridIn%z
+        gridOut%ph = gridIn%ph
+        gridOut%th = gridIn%th
+        gridOut%r = gridIn%r
+        gridOut%dp = gridIn%dp
+        gridOut%dt = gridIn%dt
+        gridOut%dr = gridIn%dr
+     end if
+
      gridOut%geometry = gridIn%geometry
-
-     call setup_grid(gridOut)
+     gridOut%nzCrust = gridIn%nzCrust
+     gridOut%coords_convention = gridIn%coords_convention
+     gridOut%allocated = gridIn%allocated
 
   end subroutine copy_grid
 
@@ -255,28 +351,18 @@ Contains
 
     type (grid_t) , intent(inout)	:: grid
 
-    deallocate(grid%Dx)
-    deallocate(grid%Dy)
-    deallocate(grid%Dz)
+    ! regional / MT-notation arrays
+    call deall_ptr(grid%Dx);      call deall_ptr(grid%Dy);      call deall_ptr(grid%Dz)
+    call deall_ptr(grid%dxinv);   call deall_ptr(grid%dyinv);   call deall_ptr(grid%dzinv)
+    call deall_ptr(grid%delX);    call deall_ptr(grid%delY);    call deall_ptr(grid%delZ)
+    call deall_ptr(grid%delXinv); call deall_ptr(grid%delYinv); call deall_ptr(grid%delZinv)
+    call deall_ptr(grid%xEdge);   call deall_ptr(grid%yEdge);   call deall_ptr(grid%zEdge)
+    call deall_ptr(grid%xCenter); call deall_ptr(grid%yCenter); call deall_ptr(grid%zCenter)
 
-    deallocate(grid%dxinv)
-    deallocate(grid%dyinv)
-    deallocate(grid%dzinv)
-
-    deallocate(grid%delX)
-    deallocate(grid%delY)
-    deallocate(grid%delZ)
-
-    deallocate(grid%delXinv)
-    deallocate(grid%delYinv)
-    deallocate(grid%delZinv)
-
-    deallocate(grid%xEdge)
-    deallocate(grid%yEdge)
-    deallocate(grid%zEdge)
-    deallocate(grid%xCenter)
-    deallocate(grid%yCenter)
-    deallocate(grid%zCenter)
+    ! global (KELBERT2006) arrays
+    call deall_ptr(grid%x);  call deall_ptr(grid%y);  call deall_ptr(grid%z)
+    call deall_ptr(grid%ph); call deall_ptr(grid%th); call deall_ptr(grid%r)
+    call deall_ptr(grid%dp); call deall_ptr(grid%dt); call deall_ptr(grid%dr)
 
     grid%allocated = .false.
     grid%NzAir = 0
@@ -284,6 +370,16 @@ Contains
     grid%Ny = 0
     grid%NzEarth = 0
     grid%Nz = 0
+    grid%nzCrust = 0
+    grid%coords_convention = GRID_MT_NOTATION
+
+  contains
+
+    subroutine deall_ptr(p)
+      real(kind=prec), pointer, dimension(:) :: p
+      if (associated(p)) deallocate(p)
+      nullify(p)
+    end subroutine deall_ptr
 
  end subroutine deall_grid
 
@@ -502,6 +598,140 @@ Contains
     deallocate(airlayers%Dz, STAT=status)
 
   end subroutine deall_airlayers
+
+  ! ***************************************************************************
+  ! * read_grid reads the modelfile cfile to store the grid only.
+  ! * Global (KELBERT2006) grid; from ModEM-global1d EARTH/GridDef.f90 at bb4af1b0.
+  ! * Changes there: calls create_grid_global; sets geometry = SPHERE explicitly
+  ! * (the merged grid_t defaults to REGION); grid is intent(inout) and is
+  ! * deallocated first, so that pointer components are released safely.
+  ! * Traditionally, for global spherical grid, assume the following directions:
+  ! * x -> phi (longitude, varies from 0 to 360)
+  ! * y -> theta (co-latitude = 90 - latitude; varies from 0 to 180)
+  ! * z -> -r (radius from Earth's centre, r=2871.0 at CMB,
+  ! *                                        6371.0 at Earth/air interface)
+  ! *
+  ! * For consistency with the original Randy Mackie, 06-27-85, 3-D model, and
+  ! * also for consistency with the current forward solver subroutines, we are
+  ! * keeping the following grid structure in this forward solver:
+  ! *      line 1: dimensions of model (x,y,z)
+  ! *      line 2: x(*) in degrees (interval)
+  ! *      line 3: y(*) in degrees (position from n-pole)
+  ! *      line 4: z(*) in km (distance from center of the earth, decreasing)
+
+  subroutine read_grid(grid,cfile)
+
+    character(*), intent(in)                        :: cfile
+    type (grid_t) , intent(inout)                   :: grid
+    integer                                         :: nx,ny,nz,nzAir,nzCrust,nzEarth
+    real(8), dimension(:), allocatable              :: x,y,z,ph,th,r
+    integer                                         :: ios,istat,i
+    logical                                         :: exists
+    character(len=200)                              :: header_line
+    real(8)                                         :: corner_lon
+    real(8)                                         :: phi_shift
+
+    inquire(FILE=trim(cfile),EXIST=exists)
+    if(exists) then
+      open(ioGrd,file=cfile,status='old',form='formatted',iostat=ios)
+      write(6,*) node_info,'Reading from the grid file ',trim(cfile)
+    else
+      write(0,*) node_info,'Error: (read_grid) input file does not exist'
+      stop
+    end if
+
+    ! header line: "nx ny nzAir nzCrust nzEarth [corner_lon]" -- the OPTIONAL
+    ! trailing corner_lon (degrees) is the absolute longitude of the grid's
+    ! lower-left corner (i=1, minimum longitude/westernmost); co-latitude
+    ! (y, below) and radius (z, below) are ALREADY absolute in the file, so
+    ! no separate anchor is needed for those. Read the line as a string
+    ! first and parse it with IOSTAT so its absence (older grid files) is
+    ! not an error -- corner_lon then defaults to 0, exactly reproducing
+    ! the previous hardcoded ph(1)=0 behavior.
+    read(ioGrd,'(A)') header_line
+    read(header_line,*,IOSTAT=ios) nx,ny,nzAir,nzCrust,nzEarth,corner_lon
+    if (ios /= 0) then
+        read(header_line,*) nx,ny,nzAir,nzCrust,nzEarth
+        corner_lon = 0.0d0
+    end if
+
+    nz = nzAir + nzCrust + nzEarth
+
+    ! model grid and resistivity memory allocation
+    allocate(x(nx+1),y(ny+1),z(nz+1), STAT=istat)
+
+    ! read the x-intervals and y in degrees, z in km from the top of the air layer down
+    read(ioGrd,*) x(1:nx)
+    read(ioGrd,*) y(1:ny+1)
+    read(ioGrd,*) z(1:nz+1)
+
+    close(ioGrd)
+
+    ! round vertical grid values to nearest meter to prevent precision errors
+    do i=1,nz+1
+      z(i)=nearest_meter(z(i))
+    end do
+
+    ! check that the Earth boundary in the grid file matches the internal Earth radius
+    if ((clean(z(nzAir+1)) > EARTH_R + EPS_GRID) .or. (clean(z(nzAir+1)) < EARTH_R - EPS_GRID)) then
+        write(6,*) node_info,'Warning: Earth radius in the grid file ',z(nzAir+1),' does not match EARTH_R'
+    end if
+
+    ! fill in the grid structure
+    call deall_grid(grid)
+    call create_grid_global(nx,ny,nz,grid)
+    grid%geometry = SPHERE
+    grid%nx = nx
+    grid%ny = ny
+    grid%nz = nz
+    grid%nzAir = nzAir
+    grid%nzCrust = nzCrust
+    grid%nzEarth = nzEarth
+    grid%x(1:nx)   = x(1:nx)*d2r
+    grid%y(1:ny+1) = y(1:ny+1)*d2r
+    grid%z(1:nz+1) = z(1:nz+1)*1000.0D0
+    grid%allocated = .true.
+
+    ! now, define ph,th,r in radians and km
+    allocate(ph(nx+1),th(ny+1),r(nz+1), STAT=istat)
+
+    ! anchor phi at the corner's true longitude (mod 360), instead of the
+    ! historical hardcoded ph(1)=0.0d0 (corner_lon defaults to 0 above when
+    ! absent from the file, exactly reproducing the previous behavior).
+    phi_shift = modulo(corner_lon, 360.0d0) * d2r
+
+    ph(1) = phi_shift
+    do i=1,nx
+      ph(i+1) = ph(i)+x(i)*d2r
+    end do
+    !ph(nx+1) = ph(1) ! don't do that - problems with interpolation!!!!
+    th(1:ny+1) = y(1:ny+1)*d2r   ! already absolute co-latitude, no shift needed
+    r(1:nz+1) = z(1:nz+1)
+
+    ! save the cell nodes and distances in radians and km, respectively
+    grid%ph(1) = ph(1)
+    do i=2,nx+1
+      grid%ph(i) = ph(i)
+      grid%dp(i-1) = ph(i) - ph(i-1)
+    end do
+
+    grid%th(1) = th(1)
+    do i=2,ny+1
+      grid%th(i) = th(i)
+      grid%dt(i-1) = th(i) - th(i-1)
+    end do
+
+    grid%r(1) = r(1) ! note: r is decreasing from top to bottom
+    do i=2,nz+1
+      grid%r(i) = r(i)
+      grid%dr(i-1) = r(i-1) - r(i)
+    end do
+
+    deallocate(x,y,z)
+
+    return
+
+  end subroutine read_grid
 
 
 end module GridDef

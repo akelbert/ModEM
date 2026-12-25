@@ -31,6 +31,7 @@ module GridCalc
   public      :: EdgeArea,   FaceArea
   public      :: Cell2Edge,  Edge2Cell
   public      :: Cell2Node
+  public      :: setup_global_grid
 
   !!!!!!!>>>>>>>>> global parameter key to enable switching
   !!!!!!!>>>>>>>>> between cartesian and spherical grids
@@ -187,7 +188,7 @@ Contains
       end if
 
       ! flip the x & y directions to use the conventions in the spherical code
-      call coordFlip_rscalar(gV_N, V_N, Spherical)
+      call coordFlip_rscalar(gV_N, V_N, GC_MODEM_MT, GC_GRIDCALCS)
 
       nx = grid%ny !grid%nx
       ny = grid%nx !grid%ny
@@ -219,7 +220,7 @@ Contains
       deallocate(x,y,z)
 
       ! flip the coordinate directions back to MT code notations
-      call coordFlip_rscalar(V_N, gV_N, Cartesian)
+      call coordFlip_rscalar(V_N, gV_N, GC_GRIDCALCS, GC_MODEM_MT)
 
   end subroutine NodeVolume
 
@@ -255,7 +256,7 @@ Contains
       end if
 
       ! flip the x & y directions to use the conventions in the spherical code
-      call coordFlip_rscalar(gV_C, V_C, Spherical)
+      call coordFlip_rscalar(gV_C, V_C, GC_MODEM_MT, GC_GRIDCALCS)
 
       nx = grid%ny !grid%nx
       ny = grid%nx !grid%ny
@@ -287,7 +288,7 @@ Contains
       deallocate(x,y,z)
 
       ! flip the coordinate directions back to MT code notations
-      call coordFlip_rscalar(V_C, gV_C, Cartesian)
+      call coordFlip_rscalar(V_C, gV_C, GC_GRIDCALCS, GC_MODEM_MT)
 
   end subroutine CellVolume  ! CellVolume
 
@@ -311,7 +312,7 @@ Contains
       call create_rvector(grid, l_E, EDGE)
 
       ! flip the x & y directions to use the conventions in the spherical code
-      call coordFlip_rvector(gl_E, l_E, Spherical)
+      call coordFlip_rvector(gl_E, l_E, GC_MODEM_MT, GC_GRIDCALCS, 'metric')
 
       nx = grid%ny !grid%nx
       ny = grid%nx !grid%ny
@@ -358,7 +359,7 @@ Contains
       deallocate(x,y,z)
 
       ! flip the coordinate directions back to MT code notations
-      call coordFlip_rvector(l_E, gl_E, Cartesian)
+      call coordFlip_rvector(l_E, gl_E, GC_GRIDCALCS, GC_MODEM_MT, 'metric')
 
   end subroutine EdgeLength
 
@@ -385,7 +386,7 @@ Contains
       call create_rvector(grid, l_F, FACE)
 
       ! flip the x & y directions to use the conventions in the spherical code
-      call coordFlip_rvector(gl_F, l_F, Spherical)
+      call coordFlip_rvector(gl_F, l_F, GC_MODEM_MT, GC_GRIDCALCS, 'metric')
 
       nx = grid%ny !grid%nx
       ny = grid%nx !grid%ny
@@ -441,7 +442,7 @@ Contains
       deallocate(x,y,z)
 
       ! flip the coordinate directions back to MT code notations
-      call coordFlip_rvector(l_F, gl_F, Cartesian)
+      call coordFlip_rvector(l_F, gl_F, GC_GRIDCALCS, GC_MODEM_MT, 'metric')
 
       return
       end subroutine FaceLength
@@ -470,7 +471,7 @@ Contains
       call create_rvector(grid, S_E, EDGE)
 
       ! flip the x & y directions to use the conventions in the spherical code
-      call coordFlip_rvector(gS_E, S_E, Spherical)
+      call coordFlip_rvector(gS_E, S_E, GC_MODEM_MT, GC_GRIDCALCS, 'metric')
 
       nx = grid%ny !grid%nx
       ny = grid%nx !grid%ny
@@ -524,7 +525,7 @@ Contains
       deallocate(x,y,z)
 
       ! flip the coordinate directions back to MT code notations
-      call coordFlip_rvector(S_E, gS_E, Cartesian)
+      call coordFlip_rvector(S_E, gS_E, GC_GRIDCALCS, GC_MODEM_MT, 'metric')
 
       return
       end subroutine EdgeArea
@@ -549,7 +550,7 @@ Contains
       call create_rvector(grid, S_F, FACE)
 
       ! flip the x & y directions to use the conventions in the spherical code
-      call coordFlip_rvector(gS_F, S_F, Spherical)
+      call coordFlip_rvector(gS_F, S_F, GC_MODEM_MT, GC_GRIDCALCS, 'metric')
 
       nx = grid%ny !grid%nx
       ny = grid%nx !grid%ny
@@ -608,7 +609,7 @@ Contains
       deallocate(x,y,z)
 
       ! flip the coordinate directions back to MT code notations
-      call coordFlip_rvector(S_F, gS_F, Cartesian)
+      call coordFlip_rvector(S_F, gS_F, GC_GRIDCALCS, GC_MODEM_MT, 'metric')
 
       return
       end subroutine FaceArea
@@ -1155,5 +1156,70 @@ Contains
 
   end subroutine Edge2Cell
 
+
+  ! *************************************************************************
+  ! * setup_global_grid builds the global-convention (KELBERT2006) view of a
+  ! * regional spherical ModEM grid (MT notation: x = latitude S->N in degrees,
+  ! * y = longitude in degrees, z = depth in m, ox/oy = SW corner in degrees).
+  ! * The output is what GridDef's read_grid gives for the same mesh written
+  ! * as a global-code grid file: nx <-> ny swapped; x = phi intervals (rad),
+  ! * y = th = co-latitude edges N->S (rad), z = radii (m), r = radii (km,
+  ! * decreasing downward), ph = longitude edges from modulo(oy,360) (rad),
+  ! * dp, dt, dr. The regional grid is not modified. nzCrust is not known to
+  ! * the regional grid and is set to zero. The arithmetic follows read_grid.
+  ! * [AK with Claude, 2026-12-25; SFF internal primary, Step 0]
+
+  subroutine setup_global_grid(grid, ggrid)
+
+      type(grid_t), intent(in)      :: grid   ! regional spherical grid
+      type(grid_t), intent(inout)   :: ggrid  ! global-convention view
+      ! local variables
+      integer                       :: nx, ny, nz, i
+      real(8), allocatable          :: x(:), y(:), z(:)
+
+      if (.not. grid%allocated) then
+         call errStop('(setup_global_grid) input grid not allocated')
+      end if
+      nx = grid%ny   ! longitude
+      ny = grid%nx   ! co-latitude
+      nz = grid%nz   ! radial
+
+      ! the values a global grid file would hold: degrees, degrees, km
+      allocate(x(nx), y(ny+1), z(nz+1))
+      x(1:nx) = grid%dy(1:nx)
+      do i = 1, ny+1
+         y(i) = 90.0d0 - grid%xEdge(ny+2-i)   ! co-latitude N->S
+      end do
+      do i = 1, nz+1
+         z(i) = EARTH_R - grid%zEdge(i)/KM2M  ! radius, km
+      end do
+
+      call deall_grid(ggrid)
+      call create_grid_global(nx, ny, nz, ggrid)
+      ggrid%geometry = SPHERE
+      ggrid%nzAir = grid%nzAir
+      ggrid%nzCrust = 0
+      ggrid%nzEarth = grid%nzEarth
+      ggrid%x(1:nx)   = x(1:nx)*D2R
+      ggrid%y(1:ny+1) = y(1:ny+1)*D2R
+      ggrid%z(1:nz+1) = z(1:nz+1)*1000.0D0
+
+      ggrid%ph(1) = modulo(grid%oy, 360.0d0) * D2R
+      do i = 1, nx
+         ggrid%ph(i+1) = ggrid%ph(i) + x(i)*D2R
+         ggrid%dp(i) = ggrid%ph(i+1) - ggrid%ph(i)
+      end do
+      ggrid%th(1:ny+1) = y(1:ny+1)*D2R
+      do i = 1, ny
+         ggrid%dt(i) = ggrid%th(i+1) - ggrid%th(i)
+      end do
+      ggrid%r(1:nz+1) = z(1:nz+1)
+      do i = 1, nz
+         ggrid%dr(i) = ggrid%r(i) - ggrid%r(i+1)
+      end do
+
+      deallocate(x, y, z)
+
+  end subroutine setup_global_grid
 
 end module GridCalc

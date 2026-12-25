@@ -1,0 +1,173 @@
+# Working notes: SFF internal 1D primary (spherical ModEM ↔ global1d ↔ global ModEM)
+
+Running notes kept by A. Kelbert with Claude across sessions. They record decisions with their
+dates, findings that aren't obvious from the code, and the conventions that the design and plan
+rely on. They are committed so that people and Claude read the same notes.
+
+- Design: [SFF_internal_primary_design.md](SFF_internal_primary_design.md) (§0 is authoritative).
+- Step-by-step plan and results log:
+  [SFF_internal_primary_implementation.md](SFF_internal_primary_implementation.md).
+- Repositories:
+  - `ModEM`: this repository, branch `spherical-sff`; regional spherical and Cartesian.
+  - `ModEM-global1d`: the 1D analytic solver; reference commit `bb4af1b0`.
+  - `ModEM-global`: the global branch, `KELBERT2006` grid conventions, to be revived later.
+
+---
+
+## Decisions (newest first)
+
+### 2026-12-25 (Step 0 implementation)
+- **`coordFlip`** (`sg_spherical`): the generic `coordFlip(E, E1, from, to [, kind])` covers
+  `rvector`, `cvector` and `rscalar`. Conventions are `grid_convention_t` values with three
+  geometric fields, axes / theta / r, whose strings are those of `output_convention_t`:
+  - `GC_MODEM_MT`: θφ, `LAT_S2N`, `R_DOWN`
+  - `GC_KELBERT2006`: φθ, `COLAT_N2S`, `R_DOWN`
+  - `GC_GRIDCALCS`: φθ, `LAT_S2N`, `R_DOWN`. This is the legacy frame GridCalcS computes its
+    elements in: transposed, latitude not reversed.
+
+  The names carry a `GC_` prefix so they don't clash with `output_convention`'s public
+  `THETA_COLAT` etc. GridCalcS calls `MODEM_MT → GRIDCALCS → MODEM_MT` with `'metric'`, which is
+  the old transpose exactly (T0.4: bitwise).
+- **Deviation from plan D-C:** `output_convention`'s `reverse_theta_index` and `reverse_r_index`
+  are **not** rewritten as calls into `sg_spherical`; the validated global1d file stays untouched.
+  The duplication is guarded by test T0.5, which checks bitwise equality with
+  `apply_output_convention`.
+- **GridCalcS's local `x/y/z` arrays** stay hand-built (`y = (90 − xEdge)·π/180`, …). They are in
+  the GRIDCALCS frame, not KELBERT2006, so building them from `setup_global_grid` would change
+  index order. That is not needed now; revisit only if GridCalcS has to move to KELBERT2006.
+- **`setup_global_grid`** keeps ModEM's exact geometry. It does **not** round radii to the metre,
+  unlike `read_grid` (`nearest_meter`): the primary must sit on the grid the solver uses.
+- `paramfunc.f90` (GLOBAL) gets `use file_units` and `use utilities`. global1d's `griddef`
+  re-exports both; ModEM's imports only what it needs. Harmless upstream, so it can be applied
+  there too to keep the two files identical.
+
+### 2026-12-25
+- **Shared modules:** reconcile, don't copy-and-rename. global1d's support modules (`griddef`,
+  `sg_vector`, `utilities`, `math_constants`, `polpak`, `file_units`) are intentionally the same
+  as ModEM's. ModEM's copies are extended with whatever global1d needs.
+- **`f90/GLOBAL/`** mirrors global1d's and global's `EARTH/` layout, with the same **file**
+  names:
+  - `ModelSpace.f90` (module `GlobalModelSpace`)
+  - `modelParam/{modeldef,modelmap,model_operators,paramfunc}.f90`: modules prefixed `global_`
+    (`paramfunc` too, for consistency)
+  - `modelParam/model_operators_MPI.inc`: unchanged
+  - `FWD/{field1d,field1d_s2,output_convention}.f90`: unrenamed
+- **Name clashes:** Fortran mangles symbols with the module name, so only module names must differ.
+  A scope that uses both model types renames on `use` (`=>`, standard Fortran 90). The revived
+  global branch gets a wrapper, `module ModelSpace; use GlobalModelSpace; end module`.
+- **`GridDef`:** there is a single `griddef` module, because `field1d` and the global model stack
+  `use griddef`. ModEM's `3D_MT/GridDef.f90` becomes a superset of global1d's:
+  - added fields `ph`, `th`, `r`, `dp`, `dt`, `dr`, Mackie `x`/`y`/`z`, `nzCrust`
+  - a generic `create_grid` (regional and global signatures)
+  - `read_grid`
+  - a `coords_convention` tag
+- **Source copies:** use global1d's `ModelSpace` and `GridDef` for now. Diff against
+  `ModEM-global` later.
+- **`coordFlip` and `GridCalcS`** come from the global branch. Keep them, but make them
+  convention-driven, using the geometric part of global1d's `output_convention_t`, with a
+  **`kind = 'field' | 'metric'`** argument:
+  - fields: reversing an index also negates that component
+  - metric elements: never negated
+  - Goal: grid and field conversions are correct between regional ModEM (`EGBERTKELBERT2012_MODEM`
+    geometry) and global ModEM (`KELBERT2006`).
+- **`Primary1D`** is derived from `FWD1D.f90` and keeps all of its options, as namelist keys. It
+  takes its grid from the ModEM model (`setup_global_grid`), not from a `.grd` file.
+- **Spherical coordinates have two uses:**
+  - (a) MT with preset l=1 sources: rotated exactly to the region centre, `'modem'` value rescale,
+    SFF on by default
+  - (b) arbitrary external sources from a `.prm`: taken **unmodified** (no rotation, no rescale,
+    any number of modes), never on by default
+- **The `FORCE_SPHERICAL` CMake guard** is relaxed to an explanatory status message, plus a
+  run-time banner that names the active mode.
+- **Depth averaging:** the volume-weighted mean of log σ per earth layer.
+- **Primary solver:** S1 (`field1d`) by default; S2 as a cross-check.
+- **Testing:** every step on **both** toolchains: WSL gfortran 13 with OpenMPI, and Windows Intel
+  `ifx` with Intel MPI (VS 2022 CMake presets, `setvars.bat`). The gfortran and ifx results must
+  agree.
+
+### 2026-12-04 (recorded as §0 of the design)
+- In the spherical build, SFF with an internally computed primary is on by default for MT forward
+  and inverse jobs (overridable).
+- Default source: the two l=1 MT modes. Mode 1 is uniform H toward local north; mode 2 is uniform
+  H toward local **west**, with c₊ = −1/√2, c₋ = +1/√2, equal in amplitude to mode 1.
+- The primary is **exact**: the source is rotated to the region centre, with no fake-pole
+  translation. The SFF interior source stays −iωμ₀(σ−σ₁ᴅ)E₁ᴅ.
+- Normalization: an internal primary uses `EGBERTKELBERT2012_MODEM` (÷ iωμ₀G); a file primary is
+  used unscaled. Both can be overridden.
+
+### 2026-12-25 (later)
+- `model_operators_MPI.inc` is copied **unchanged**, with the same file name and routine names.
+- The 5 bare `stop 1` calls in `output_convention.f90` become `errStop`, here and upstream in
+  global1d (approved).
+- Arbitrary sources (use b) default to **`source_convention = 'LWS'`**. To be revisited when that
+  problem is taken up.
+- **Workflow:** one commit per step. Push to `origin/spherical-sff` only after Claude has validated
+  the step **and** the user has approved it.
+
+### Still open
+- **Stale `xEdge`/`yEdge` in the grid as read** (see Findings): pre-existing; decide whether
+  `read_modelParam_ws` should rerun `setup_grid` after it reads the origin.
+- Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.
+
+---
+
+## Findings that aren't obvious from the code
+
+- **Identical modules:** `math_constants` (`EARTH_R = 6371` km) and `polpak` are identical in ModEM
+  and global1d.
+- **ModEM supersets:** ModEM's `utilities` (MPI-safe `errStop` via `ModEM_abort`) and
+  `sg_vector` (`place_holder`, checked I/O) are supersets of global1d's.
+- **`file_units`:** global1d adds `ioQRESP = 26`, which is free in ModEM.
+- **`ModEM-global` vs global1d:** `modelmap`, `model_operators`, `paramfunc`, `GridCalc`,
+  `sg_spherical`, `sg_vector` and `utilities` are identical. `modeldef` differs only by
+  global1d's `nModes`. `ModelSpace` differs by 103 lines and `GridDef` by 28.
+- **Two `grid_t` layouts:**
+  - global1d and global: `nx` = φ, `ny` = θ colatitude N→S, radians, `r` in km, `r(1)` at the top
+    of the air
+  - regional ModEM: `nx` = latitude S→N, `ny` = longitude, degrees, depth in m
+
+  `field1d` reads `grid%nx` as the φ count.
+- **ModEM's `coordFlip_*`** (`sg_spherical`) only transposes x↔y; the θ and r reversals are
+  commented out. It is called only from `GridCalcS`, about 20 times, all on metric elements. The
+  global branch defines it but never calls it.
+- **global1d's validated path to ModEM's grid:** `apply_output_convention` (reverse θ, negate θ;
+  reverse r, negate r), then `transpose_12_reverse_3` in FWD1D's `.esoln` writer.
+- **FWD1D's committed default** is `OUTPUT_CONVENTION = 'LWS'`, although its comments say
+  `EGBERTKELBERT2012_MODEM`. When comparing, always run FWD1D with an explicit convention.
+- **MPI module name:** under `#ifdef MPI`, global `model_operators.f90` uses `MPI_declaration`;
+  ModEM's module is `Declaration_MPI`.
+- **`model_operators_MPI.inc`** routine names (`create_model_param_place_holder`, `Pack/Unpack_
+  model_para_values`) match ModEM's 3D `ModelParam_MPI.inc`. That's harmless, because they are
+  module-scoped.
+- **Test model pairs:** matched Cartesian and spherical models for brute-force comparison are in
+  `debug-serial/CylinderModel/` (`Halfspace`, `CylinderModel`, 48×68×44, 6-period templates). They
+  are not committed.
+- **The grid as read by `read_modelParam` (WS format) has `xEdge`/`yEdge` without the origin.**
+  `read_modelParam_ws` calls `update_airlayers` → `setup_grid` **before** it reads the origin
+  line. `grid%ox`/`oy` are set, but `xEdge(1) = 0` (USA 0.25°: `ox` = −0.574°, `xEdge(1)` = 0).
+  The solver is unaffected: `modelOperator3D` uses `copy_grid(mGrid, grid)`, and `copy_grid`
+  reruns `setup_grid`, so all metric elements are computed with the origin. But anything that
+  uses the main `grid`'s `xEdge`/`yEdge` directly sees the shifted edges. For example,
+  `create_solnVector(grid, …)` sets `e%grid => grid`, and `EMfieldInterp` locates sites in
+  `ef%grid%xEdge`. Not yet checked whether this shifts sites. It matters for SFF, because the
+  primary must be evaluated on the solver grid (`setup_global_grid` is given the solver copy in
+  T0.3).
+- **Legacy spherical BCs (baselines, 2026-12-25):** on the cylinder model, the `-E` (nested 1D
+  primary from file) runs are *worse* than the `-F` uniform-source runs vs Cartesian: ZXY 34 %,
+  ZYX 11 % at 1000 s at the anomaly sites, against 4.7 % and 2.0 %. On the halfspace both are
+  within about 1 % of the analytic response. These are the numbers the internal primary has to
+  beat.
+- **The `debug/run_E_tests.sh` data file is stale:** its "+ SFF" `Full_Impedance` block is rejected
+  by the current reader. B3 uses `USA.0.25x0.25.E3D.TIE.LMM1-2.3per.MT.dat` and `sff_2mode.dat`
+  instead.
+- **ifx error #6645** in pristine `modelParam_IO_Binary.f90`: separate module procedures were
+  declared as plain `subroutine`. Fixed with `module subroutine` (Step 0); gfortran accepts both.
+- **ModEM file-name arguments are `character(80)`.** Long absolute paths are silently truncated;
+  the harness passes relative paths.
+- **USA 0.25° `-E` runs need about 6.7 GB each.** Two of them under WSL, alongside other jobs, got
+  `sph_E2mode` OOM-killed; run B3 alone, with `JOBS=1`, under WSL.
+- **`.gitignore`** has `Testing` (case-insensitive on Windows), which hides all of `testing/`;
+  `testing/SFF/` is re-included explicitly. `debug/` and `debug-*/` (test inputs) are not in git.
+- **Toolchains:** WSL has gfortran 13.3, cmake, OpenMPI and python3 with numpy. Windows has oneAPI
+  `ifx` and Intel MPI under `C:\Program Files (x86)\Intel\oneAPI`, and CMake bundled with VS 2022
+  Community. There is no Fortran compiler in Git Bash itself.

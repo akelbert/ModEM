@@ -156,6 +156,10 @@ add_subdirectory("INV")
 add_subdirectory("SENS")
 add_subdirectory("UTILS")
 
+if (MODEM_BUILD_DIMS STREQUAL 3D AND BUILD_SPHERICAL)
+    add_subdirectory("GLOBAL")
+endif()
+
 target_sources(${MODEM_EXE} PRIVATE UserCtrl.f90)
 
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "GNU")
