@@ -337,7 +337,7 @@ In FWD1D these are compile-time parameters and command-line arguments. In ModEM 
 | `OUTPUT_SURFACE` | `primary_surface_output` | off | off |
 | `OUTPUT_QRESPONSE` (`ioQRESP`) | `primary_qresponse_output` | off | off |
 | layered model file (argument 1) | `primary_model_file`, or `'average'` | `'average'` | `'average'` |
-| source file (argument 2) | `primary_source_file`; empty means the preset MT source | preset | **required** |
+| source file (argument 2) | `external_source_file` (`&forward`, an existing unused key; Step 2 decision); empty, `n` or `none` means the preset MT source | preset | **required** |
 | grid file (argument 3) | not a `Primary1D` input: the grid is always the ModEM model's, via `setup_global_grid`. `read_grid` stays available in `griddef` for the global branch and tests (D-B). | — | — |
 | fake-pole centre (arguments 5 and 6) | `primary_fake_center` (diagnostic only; refused for SFF solves, design §0.5) | off | off |
 
@@ -345,7 +345,7 @@ In FWD1D these are compile-time parameters and command-line arguments. In ModEM 
 - CMake: `BUILD_SPHERICAL` no longer requires `FORCE_SPHERICAL`. It prints a `STATUS` explanation
   instead:
   - MT runs default to SFF with an exact 1D primary and preset l=1 sources.
-  - Arbitrary sources need `primary_source_file` and are used unmodified.
+  - Arbitrary sources need `external_source_file` and are used unmodified.
   - `SFF=.false.` restores the legacy quasi-1D boundary conditions, which are approximate.
 
   `-DFORCE_SPHERICAL` is accepted for backward compatibility but has no effect.
@@ -356,11 +356,22 @@ In FWD1D these are compile-time parameters and command-line arguments. In ModEM 
 ### 4.4 Tests
 - T2.1 Both builds × both toolchains compile. Regression against B1–B3 is identical.
 - T2.2 The ModEM-built `field1d` and `field1d_s2`, called through `Primary1D` with the FWD1D
-  defaults on `ggrid` from T0.3, match standalone `FWD1D` (same compiler) within rel ≤ 1e-12, for
-  H and E, for S1 and S2. FWD1D runs with an explicit convention, not the `LWS` default (D-E).
+  defaults, match standalone `FWD1D` (same compiler) within rel ≤ 1e-12, for H and E, for S1 and
+  S2. FWD1D runs with an explicit convention, not the `LWS` default (D-E). Both read the same
+  `.grd` (`testing/SFF/unit/usa_coarse.grd`): `ggrid` from T0.3 differs from the `.grd` by the
+  file's 1e-6° rounding, so that route is tested in Step 3 (T3.2). The measure is normwise per
+  `.esoln` record, or per ASCII file: max|a−b| / max|b|.
 - T2.3 Every FWD1D option in §4.2 is reachable from the namelist. Each one is exercised once
-  against the matching FWD1D run.
+  against the matching FWD1D run. `primary_normalization` has no FWD1D equivalent: it is checked
+  as `EGBERTKELBERT2012` + `'modem'` = FWD1D `EGBERTKELBERT2012_MODEM`, and the reverse with
+  `'none'`.
 - T2.4 gfortran vs ifx on T2.2: within rel ≤ 1e-10.
+- T2.5 `primary1d_native_to_modem` equals FWD1D's `.esoln` path (`apply_output_convention`, then
+  `transpose_12_reverse_3`), bitwise, on random EDGE and FACE data; with conjugation when the
+  time conventions differ.
+- Scripts: `testing/SFF/unit/run_step2_gnu.sh` (T2.2, T2.3, T2.5; it builds each FWD1D variant
+  from global1d with its parameters set by `sed`) and `run_step2_intel.sh` (T2.5, T2.4; it
+  replays the gnu variants).
 
 ---
 
@@ -432,7 +443,7 @@ once, from the starting model.
   template shows the default for the build.
 - The default applies only to `Tx_type == 'MT'`.
   - An explicit `SFF=.true.` forces SFF on all transmitters. Non-MT transmitters then require
-    use (b), a `primary_source_file`, so an MT preset is never applied to a CSEM, TIDE or GLOBAL
+    use (b), an `external_source_file`, so an MT preset is never applied to a CSEM, TIDE or GLOBAL
     source.
   - An explicit `SFF=.false.` is today's path.
 - `primary_normalization`, and the header record of the source and normalization applied.
@@ -518,3 +529,4 @@ the user's approval.
 | 0 (analysis) | 2026-12-25 | — | — | — | comparison in §2.2; design decided in §2.3; D-F, ¹ and Q-b open |
 | 1 (baselines) | 2026-12-25 | (this commit) | gnu, intel | B1, B2 all 6 cases ok on both; B3 pending | Cartesian halfspace vs analytic: max 0.418 %, median 0.197 %. Spherical halfspace (U): 1.06 %; (E): 0.78–1.04 %. Cylinder spherical vs Cartesian: U gives ZXY 4.7 %, ZYX 2.0 %; E gives ZXY 34 %, ZYX 11 % (1000 s, anomaly sites). gnu vs intel ≤ 3e-5 (cart_hs identical). Baseline `.dat` files are in `testing/SFF/baseline/`. The worktree baseline needed the ifx `module subroutine` fix |
 | 0 (modules) | 2026-12-25 | (this commit) | gnu, intel | T0.1: 10/10 configurations build (cart, sph, sph-dbg, cart-mpi, sph-mpi on both toolchains). T0.2: B1, B2 `.dat` **and** `.esoln` byte-identical to baseline on both toolchains. T0.3: pass. T0.4: all 8 element sets bitwise identical. T0.5: 26/26 pass. T0.6: 4/4 `.prm` identical to standalone global1d. T0.7: pass. Unit tests also pass on the bounds-checked build | T0.3 tolerances are those of the `.grd` file (1e-6° angles; radii rounded to the metre by `read_grid`). Observed: 1.7e-9 rad and 0.46 m. Finding: the grid as read has a stale `xEdge` (no origin) and the solver's copy is correct (notes). B3 regression to follow once its baseline is complete. Unit tests run on gnu only |
+| 2 (`Primary1D` stub) | 2026-12-25 | (this commit) | gnu, intel | T2.1: 8/8 configurations build (cart, sph, cart-mpi, sph-mpi on both toolchains; sph without `-DFORCE_SPHERICAL`). B1, B2 `.dat` **and** `.esoln` byte-identical to baseline on both toolchains; nest cases byte-identical to the fix commit, gates pass (gnu ≤ 8.3e-5, Intel ≤ 9.5e-5). gnu MPI np=4: cart_cyl and sph_cyl_U byte-identical to serial, nest cases byte-identical to the fix commit's MPI runs, and sph_cyl_U with every new namelist key non-default byte-identical to serial. B3 regression to follow. T2.2: S1 and S2 vs FWD1D, worst 2.1e-14. T2.3: 8 option variants plus the normalization overrides, 102/102 pass, worst 1.7e-13. T2.4: ifx `Primary1D` vs gfortran FWD1D, 89/89 pass, worst 1.7e-13. T2.5: remap bitwise on both toolchains | Not bitwise vs FWD1D only because of `-O3` vs `-O2`. Surface and Q-response files identical. The worst values are the 6-digit ASCII `.hfield` files; the `.esoln` worst is 2.1e-14. The use-(b) source key is the existing `external_source_file` (notes, to confirm). Banner checked in serial and MPI logs; its `-E` (file-primary SFF) branch will be checked by the B3 runs |

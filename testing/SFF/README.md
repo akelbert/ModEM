@@ -14,6 +14,11 @@ The plan, the list of tests and the results log are in
 | `make_reduced_template.py`, `shift_origin.py` | regenerate `data/` and the equator-centred `_E` models |
 | `check_nest.sh <runroot>/<toolchain>` | gate: the `nest_` self-nesting cases reproduce their base cases (off-diagonal Z ≤ 1e-3) |
 | `unit/run_unit_gnu.sh <buildroot> <baseline buildroot> <global1d>` | Step 0 unit tests T0.3–T0.7 |
+| `unit/run_step2_gnu.sh <buildroot> <global1d>` | Step 2 tests T2.2, T2.3, T2.5: `Primary1D` vs standalone FWD1D, one FWD1D build per option variant |
+| `unit/run_step2_intel.sh <buildroot>` | T2.5 and T2.4 with ifx (replays the gnu variants; run the gnu script first) |
+| `unit/build_unit_{gnu.sh,intel.bat}` | link a unit-test program against a ModEM build |
+| `unit/compare_fwd1d.py <tol> a b …` | compares FWD1D output files (`.esoln`, ASCII) pairwise |
+| `unit/usa_coarse.grd` | the USA 0.25° grid with 8×8 lateral cells merged (36×17×59), for the Step 2 tests |
 
 `baseline/<toolchain>/<case>.dat` holds the pristine-code responses (commit `802ba091`) that
 regressions are compared against.

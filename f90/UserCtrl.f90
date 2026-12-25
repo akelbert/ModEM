@@ -99,6 +99,12 @@ module UserCtrl
     character(80)       :: efield_input_format
     character(80)       :: efield_output_format
     character(80)       :: jacobian_output_format
+    ! Internal 1D primary (SFF), namelist &primary1d and &forward -- see
+    ! 3D_MT/Primary1D.f90 and docs/SFF_internal_primary_implementation.md
+    character(80)       :: primary_solver          ! 'S1' | 'S2'
+    character(80)       :: source_convention       ! 'auto' | output_convention preset | 'NATIVE'
+    character(80)       :: primary_normalization   ! 'auto' | 'modem' | 'none'   (&forward)
+    character(80)       :: primary_output          ! 'off' | 'modem' | 'global'
 
 	! Specify damping parameter for the inversion
 	real(8)             :: lambda
@@ -110,6 +116,7 @@ module UserCtrl
 	real(8)             :: delta
 
     real(8), dimension(2) :: fake_center_latlon
+    real(8), dimension(2) :: primary_fake_center_latlon  ! diagnostic only, &primary1d
 
 	! Specify the Covariance Type used in 3D
 	integer             :: CovType
@@ -127,15 +134,18 @@ module UserCtrl
     ! Spherical MT settings 
     logical             :: fake_grid
     logical             :: fake_data_orientation
+    logical             :: primary_surface_output
+    logical             :: primary_qresponse_output
+    logical             :: primary_fake_center
   end type userdef_control
 
   ! Increment these when adding a new field to userdef_control
   ! These are used in Sub_MPI.f90 to pack/send/recieve the userdef_control
   ! package.
-  integer, parameter :: USER_CTRL_N_STRINGS = 38
+  integer, parameter :: USER_CTRL_N_STRINGS = 41
   integer, parameter :: USER_CTRL_N_INTEGERS = 2
-  integer, parameter :: USER_CTRL_N_FLOAT_DOUBLES =  5
-  integer, parameter :: USER_CTRL_N_LOGICALS = 4
+  integer, parameter :: USER_CTRL_N_FLOAT_DOUBLES =  7
+  integer, parameter :: USER_CTRL_N_LOGICALS = 7
 
 Contains
 
@@ -206,6 +216,14 @@ Contains
     ctrl%fake_grid = .false.
     ctrl%fake_center_latlon = (/0.0d0, 90.0d0/)
     ctrl%fake_data_orientation = .true.
+    ctrl%primary_solver = 'S1'
+    ctrl%source_convention = 'auto'
+    ctrl%primary_normalization = 'auto'
+    ctrl%primary_output = 'off'
+    ctrl%primary_surface_output = .false.
+    ctrl%primary_qresponse_output = .false.
+    ctrl%primary_fake_center = .false.
+    ctrl%primary_fake_center_latlon = (/0.0d0, 0.0d0/)
 
     ! Using process ID in MPI output file name has the advantage that
     ! the user may run several instances of the program in one directory
@@ -1010,6 +1028,7 @@ Contains
      call gen_nml_section_forward(nl_fid)
 #ifdef BUILD_SPHERICAL
      call gen_nml_section_spherical_mt(nl_fid)
+     call gen_nml_section_primary1d(nl_fid)
 #endif
 
      close(nl_fid)
@@ -1055,6 +1074,11 @@ Contains
 
      call process_nml_section_forward(ctrl, nl_fid)
      rewind(nl_fid) 
+
+     ! read in both builds, so that a Cartesian run asking for an internal
+     ! primary can be refused with a clear message (Primary1D)
+     call process_nml_section_primary1d(ctrl, nl_fid)
+     rewind(nl_fid)
 
 #ifdef BUILD_SPHERICAL
      call process_nml_section_spherical_mt(ctrl, nl_fid)
@@ -1205,11 +1229,13 @@ Contains
      character(len=80) :: primary_field_file
      character(len=80) :: esoln_output
      character(len=80) :: external_source_file
+     character(len=80) :: primary_normalization
 
 
      namelist /forward/ SFF, primary_model, primary_model_file, &
                              primary_field, primary_field_file, &
-                             esoln_output, external_source_file
+                             esoln_output, external_source_file, &
+                             primary_normalization
 
      sff = ctrl % SFF
      primary_model = ctrl % primary_model
@@ -1218,6 +1244,7 @@ Contains
      primary_field_file = ctrl % primary_field_file
      esoln_output = ctrl % esoln_output
      external_source_file = ctrl % external_source_file
+     primary_normalization = ctrl % primary_normalization
 
      read(nl_fid, nml=forward, iostat=iostat, iomsg=iomsg) 
      if (iostat /= 0) then
@@ -1251,6 +1278,7 @@ Contains
      ctrl % primary_field_file = primary_field_file
      ctrl % esoln_output = esoln_output
      ctrl % external_source_file = external_source_file
+     ctrl % primary_normalization = primary_normalization
 
   end subroutine process_nml_section_forward
 
@@ -1268,6 +1296,7 @@ Contains
       write(nl_fid, *) '    primary_field_file = "none" ! primary E-field (.esoln) when primary_field = "file"'
       write(nl_fid, *) '    esoln_output = "ALL"        ! EM solution output granularity: "ALL" | "PER_PERIOD" | "PER_PERIOD_MODE"'
       write(nl_fid, *) '    external_source_file = "none"   ! lets you set up an external source in spherical harmonics = "file"'
+      write(nl_fid, *) '    primary_normalization = "auto"  ! primary E scale: "auto" | "modem" (1/(i omega mu0 G)) | "none"'
       write(nl_fid, *) '/'
 
   end subroutine gen_nml_section_forward
@@ -1399,5 +1428,78 @@ Contains
   end subroutine gen_nml_section_spherical_mt
 
 
+
+  subroutine process_nml_section_primary1d(ctrl, nl_fid)
+
+     ! Options of the internally computed 1D primary field (3D_MT/Primary1D.f90).
+     ! They are those of ModEM-global1d's FWD1D, which has them as compile-time
+     ! parameters and command-line arguments. primary_normalization is in
+     ! &forward; the layered model and the arbitrary source file are &forward's
+     ! primary_model_file and external_source_file.
+
+     implicit none
+
+     type (userdef_control), intent(inout) :: ctrl
+     integer, intent(in) :: nl_fid
+
+     integer :: iostat
+     character (len=256) :: iomsg
+
+     character(len=80) :: primary_solver, source_convention, primary_output
+     logical :: primary_surface_output, primary_qresponse_output, primary_fake_center
+     real(kind=prec), dimension(2) :: primary_fake_center_latlon
+
+     namelist /primary1d/ primary_solver, source_convention, primary_output, &
+                          primary_surface_output, primary_qresponse_output, &
+                          primary_fake_center, primary_fake_center_latlon
+
+     primary_solver = ctrl % primary_solver
+     source_convention = ctrl % source_convention
+     primary_output = ctrl % primary_output
+     primary_surface_output = ctrl % primary_surface_output
+     primary_qresponse_output = ctrl % primary_qresponse_output
+     primary_fake_center = ctrl % primary_fake_center
+     primary_fake_center_latlon = ctrl % primary_fake_center_latlon
+
+     read(nl_fid, nml=primary1d, iostat=iostat, iomsg=iomsg)
+     if (iostat /= 0) then
+        if (IS_IOSTAT_END(iostat)) then
+             write(0,*) "Optional namelist section '&primary1d' was not present in ", trim(MODEM_NAMELIST), " skipping..."
+             return
+        end if
+        write(0,*) "ERROR: Processing namelist section '&primary1d': ", trim(iomsg)
+        call ModEM_abort()
+     end if
+
+     write(0,*) "Optional namelist section '&primary1d' was read!"
+
+     ctrl % primary_solver = primary_solver
+     ctrl % source_convention = source_convention
+     ctrl % primary_output = primary_output
+     ctrl % primary_surface_output = primary_surface_output
+     ctrl % primary_qresponse_output = primary_qresponse_output
+     ctrl % primary_fake_center = primary_fake_center
+     ctrl % primary_fake_center_latlon = primary_fake_center_latlon
+
+  end subroutine process_nml_section_primary1d
+
+  subroutine gen_nml_section_primary1d(nl_fid)
+
+      implicit none
+
+      integer :: nl_fid
+
+      write(nl_fid, *) '&primary1d'
+      write(nl_fid, *) '    primary_solver = "S1"          ! 1D solver: "S1" (field1d) | "S2" (field1d_s2, cross-check)'
+      write(nl_fid, *) '    source_convention = "auto"     ! convention of the source coefficients and output:'
+      write(nl_fid, *) '                                   ! "auto" | "EGBERTKELBERT2012_MODEM" | "LWS" | "NATIVE" | ...'
+      write(nl_fid, *) '    primary_output = "off"         ! write the computed primary: "off" | "modem" | "global"'
+      write(nl_fid, *) '    primary_surface_output = .false.    ! also write surface fields at cell centres'
+      write(nl_fid, *) '    primary_qresponse_output = .false.  ! also write Q- and C-responses of the 1D model'
+      write(nl_fid, *) '    primary_fake_center = .false.  ! diagnostic only: evaluate as if centred elsewhere'
+      write(nl_fid, *) '    primary_fake_center_latlon = 0.0d0, 0.0d0'
+      write(nl_fid, *) '/'
+
+  end subroutine gen_nml_section_primary1d
 
 end module UserCtrl

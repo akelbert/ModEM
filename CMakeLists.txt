@@ -79,14 +79,24 @@ if (FG AND NOT FORWARD_FORMULATION STREQUAL SP2)
         message(FATAL_ERROR "You cannot build 'FG' with '${FORWARD_FORMULATION}' - Only SP2: -DFG=on -DFORWARD_FORMULATION=SP2")
 endif()
 
-if (BUILD_SPHERICAL AND NOT FORCE_SPHERICAL)
-        message(SEND_ERROR
-           "The Spherical Version is experimental and will not work with traditional MT source setup."
-           "For more information please see 'Spherical Coordinates' section in the README.md.\n"
-           "To bypass this error run cmake with: '-DBUILD_SPHERICAL -DFORCE_SPHERICAL' flags"
-        )
-elseif (BUILD_SPHERICAL AND FORCE_SPHERICAL)
-    message(STATUS "Building Spherical version of ModEM")
+if (BUILD_SPHERICAL)
+    # The spherical build used to require -DFORCE_SPHERICAL. It is now accepted
+    # (for old scripts) but has no effect. Explain what the build does instead.
+    # Keep this message in step with the SFF internal-primary work
+    # (docs/SFF_internal_primary_implementation.md).
+    message(STATUS "Building Spherical version of ModEM (gridCoords = SPHERICAL)")
+    message(STATUS "  Spherical coordinates serve two uses:")
+    message(STATUS "   (a) MT with plane-wave-like sources. By default the boundary conditions are")
+    message(STATUS "       the legacy quasi-1D ones, which are approximate on a sphere. For accurate")
+    message(STATUS "       MT responses use the secondary field formulation (SFF) with a 1D primary")
+    message(STATUS "       field: today from a file (-E, or SFF in the &forward namelist).")
+    message(STATUS "       Computing the primary internally (exact l=1 MT source) is in development.")
+    message(STATUS "   (b) Arbitrary external sources (spherical-harmonic coefficients in a .prm),")
+    message(STATUS "       used exactly as given, without rotation or rescaling (in development).")
+    message(STATUS "  The run prints a banner naming the mode in use.")
+    if (FORCE_SPHERICAL)
+        message(STATUS "  (-DFORCE_SPHERICAL is no longer needed and has no effect.)")
+    endif()
     add_compile_definitions(BUILD_SPHERICAL)
 endif()
 

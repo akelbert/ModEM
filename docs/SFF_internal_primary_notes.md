@@ -16,6 +16,33 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-25 (Step 2 implementation)
+- **The use-(b) source file is `&forward`'s existing `external_source_file`**, not a new
+  `primary_source_file`. The key already existed, unused by any code, with the comment "set up an
+  external source in spherical harmonics". Its old default `'n'` and `'none'` mean no file. To be
+  confirmed by the user; renaming is one line in `UserCtrl.f90`.
+- **`primary_normalization` overrides the preset's `modem_normalize`:** `'auto'` keeps the
+  preset's value, `'modem'` and `'none'` force it. As in FWD1D, the radial target becomes `SURFACE`
+  whenever the ModEM rescale is on.
+- **`source_convention = 'auto'`** resolves to `'LWS'` when a source file is given (use b) and to
+  `'EGBERTKELBERT2012_MODEM'` otherwise (use a). `'NATIVE'` is accepted, as in FWD1D.
+- **`esoln_output`** (`&forward`) also sets how `primary_output = 'modem'` splits its files, as
+  FWD1D's `ESOLN_OUTPUT` does.
+- **`Primary1D` (Step 2)** has:
+  - `primary1d_configure`: validates every key in both builds (`errStop` on a bad value); called
+    in `initGlobalData`
+  - `primary1d_banner`: rank 0, from `Mod3DMT.f90`; prints nothing in the Cartesian build
+  - `primary1d_run_fwd1d(cfg, layered, source, grid, prefix)`: FWD1D itself, with the grid as an
+    argument (`read_grid` in the tests; `setup_global_grid` from Step 3)
+  - `primary1d_native_to_modem`: negates the r component, conjugates if the time conventions
+    differ, then `coordFlip(KELBERT2006 → MODEM_MT, 'field')`. It does not normalize. The result
+    keeps a pointer to the global grid; Step 3 re-points it.
+- **T2.2 runs on `read_grid` of a coarse `.grd`, not on `setup_global_grid`.** The `.grd` file
+  rounds angles to 1e-6°, which puts about 1e-8 between the two grids, so a 1e-12 gate needs the
+  same grid on both sides. The `setup_global_grid` route is tested in Step 3 (T3.2).
+  `testing/SFF/unit/usa_coarse.grd` is the USA 0.25° grid with 8×8 lateral cells merged
+  (36×17×59). Its `.esoln` for 3 periods × 2 modes is small, against 668 MB on the full grid.
+
 ### 2026-12-25 (Step 0 implementation)
 - **`coordFlip`** (`sg_spherical`): the generic `coordFlip(E, E1, from, to [, kind])` covers
   `rvector`, `cvector` and `rscalar`. Conventions are `grid_convention_t` values with three
@@ -192,6 +219,18 @@ rely on. They are committed so that people and Claude read the same notes.
   `sph_E2mode` OOM-killed; run B3 alone, with `JOBS=1`, under WSL.
 - **`.gitignore`** has `Testing` (case-insensitive on Windows), which hides all of `testing/`;
   `testing/SFF/` is re-included explicitly. `debug/` and `debug-*/` (test inputs) are not in git.
+- **`create_cvector`'s `gridType` is `character(len=80)`, not assumed length.** Passing
+  `trim('EDGE')` makes it read past the actual argument: it prints "not a known tag" and the
+  caller segfaults. Pass `EDGE`/`FACE` (GridDef, length 80) or a length-80 variable.
+- **`Primary1D` vs standalone FWD1D is not bitwise** (normwise ≤ 2e-14 on the `.esoln`, 1.7e-13 on
+  the 6-digit ASCII files). The cause is compile flags: ModEM builds with `-O3`, FWD1D with
+  global1d's `-O2`. The ASCII surface and Q-response files come out identical.
+- **Nested-BC results differ between MPI and serial** (gnu, np=4) by about 1e-5 in Z; the nest
+  gate holds for both. This is unchanged since the fix commit: the Step 2 MPI nest results are
+  byte-identical to the fix commit's. Non-nested MPI runs are byte-identical to serial.
+- **Calling a `.bat` from Git Bash:** `cmd //c name.bat` isn't found by bare name (`.\name.bat`
+  works), and paths with spaces don't survive the quoting, so the harness passes relative paths.
+  In the batch file, `for /r` does not accept a loop variable as its root.
 - **Toolchains:** WSL has gfortran 13.3, cmake, OpenMPI and python3 with numpy. Windows has oneAPI
   `ifx` and Intel MPI under `C:\Program Files (x86)\Intel\oneAPI`, and CMake bundled with VS 2022
   Community. There is no Fortran compiler in Git Bash itself.

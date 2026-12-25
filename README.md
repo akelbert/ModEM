@@ -464,6 +464,9 @@ secondary field formulation option in ModEM to be physically correct.**
 **Using spherical coordinates with the traditional MT source setup has not been
 shown to be physically accurate.**
 
+To build the spherical version, configure CMake with `-DBUILD_SPHERICAL=ON`; CMake prints a short
+summary of the spherical modes. (`-DFORCE_SPHERICAL` is no longer required.)
+
 # Support
 
 Support for ModEM may be limited at times, but we will do our best to respond to

@@ -15,6 +15,7 @@ program Mod3DMT
      use LBFGS
      use utilities
      use ModelSpace
+     use Primary1D, only: primary1d_banner
      !use mtinvsetup
 
 #ifdef MPI
@@ -68,6 +69,15 @@ program Mod3DMT
                           cUserDef % model_input_format, cUserDef % model_output_format) ! Model Type
 
       call initGlobalData(cUserDef)
+      ! spherical build: say which forward mode is in use (Primary1D.f90)
+#ifdef MPI
+      if (taskid==0) then
+#endif
+      call primary1d_banner(USE_SFF, PRIMARY_E_FROM_FILE, cUserDef%rFile_EMsoln, &
+                            NESTED_BC .or. BC_FROM_RHS_FILE .or. BC_FROM_E0_FILE)
+#ifdef MPI
+      end if
+#endif
       ! set the grid for the numerical computations
 #ifdef MPI
     call setGrid_MPI(grid)

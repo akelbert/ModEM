@@ -11,6 +11,7 @@ module Main
   use ioascii
   use dataio
   use DistortionParam
+  use Primary1D, only: primary1d_configure
   implicit none
 
       ! I/O units ... reuse generic read/write units if
@@ -126,7 +127,7 @@ Contains
 
   ! ***************************************************************************
   ! * Configure the secondary field formulation (SFF) from the optional
-  ! * namelist (&grid SFF=.true.), used to force SFF for -F / -I whose command
+  ! * namelist (&forward SFF=.true.), used to force SFF for -F / -I whose command
   ! * line does not carry a primary. Interprets primary_model / primary_field,
   ! * sets the ForwardSolver flags PRIMARY_MODEL_FROM_FILE / PRIMARY_E_FROM_FILE,
   ! * and copies the namelist file paths into the canonical rFile_Model1D /
@@ -276,6 +277,8 @@ Contains
        ! Non-SFF job with an E-field file present: use it for BCs only.
        BC_FROM_E0_FILE = .true.
     end if
+    ! options of the internally computed 1D primary (&primary1d; Primary1D.f90)
+    call primary1d_configure(cUserDef)
 
 	!--------------------------------------------------------------------------
 	! Check whether model parametrization file exists and read it, if exists
