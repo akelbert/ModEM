@@ -15,7 +15,9 @@ program Mod3DMT
      use LBFGS
      use utilities
      use ModelSpace
-     use Primary1D, only: primary1d_banner, primary1d_compute, primary1d_esoln_name, p1d_cfg
+     use Primary1D, only: primary1d_compute, primary1d_esoln_name, primary1d_cfg_t
+     use SFFConfig, only: sffCfg, sff_report, sff_write_resolved, sff_primary_cfg, sff_output_tag, &
+                          SFF_RESOLVED_NAMELIST, K_MODEL, K_MODEL_FILE, K_FIELD, K_FIELD_FILE
      !use mtinvsetup
 
 #ifdef MPI
@@ -33,6 +35,14 @@ program Mod3DMT
      ! Output variable
      character(80)          :: header
      integer                :: ios
+
+     ! the SFF primary, per transmitter type (SFFConfig.f90)
+     type(primary1d_cfg_t)  :: pcfg
+     type(solnVectorMTX_t)  :: eFile
+     integer                :: it, iTx
+     logical                :: rank0
+     character(8)           :: ptag
+     character(256)         :: mfile
 
 #ifdef MPI
       call  constructor_MPI
@@ -69,15 +79,16 @@ program Mod3DMT
                           cUserDef % model_input_format, cUserDef % model_output_format) ! Model Type
 
       call initGlobalData(cUserDef)
-      ! spherical build: say which forward mode is in use (Primary1D.f90)
+      ! the forward configuration of each transmitter type: what, why, and
+      ! every key with its origin; and the same as namelist groups (SFFConfig)
+      rank0 = .true.
 #ifdef MPI
-      if (taskid==0) then
+      rank0 = (taskid == 0)
 #endif
-      call primary1d_banner(USE_SFF, PRIMARY_E_FROM_FILE, cUserDef%rFile_EMsoln, &
-                            NESTED_BC .or. BC_FROM_RHS_FILE .or. BC_FROM_E0_FILE)
-#ifdef MPI
+      if (rank0 .and. associated(txDict)) then
+          call sff_report(cUserDef)
+          call sff_write_resolved(cUserDef, SFF_RESOLVED_NAMELIST)
       end if
-#endif
       ! set the grid for the numerical computations
 #ifdef MPI
     call setGrid_MPI(grid)
@@ -157,45 +168,54 @@ program Mod3DMT
     ! primary E-field (eAllPrimary). Under MPI every rank reads the files, or
     ! computes the internal primary, itself (there is no master->worker
     ! broadcast of the primary; worker-local computation is Step 7).
-    ! A file primary needs a file 1D model (initGlobalData refuses 'average'
+    ! A file primary needs a file 1D model (SFFConfig refuses 'average'
     ! with primary_field='file'); the internal primary also averages the 3D
     ! model (sigma0: the -F model, or the -I prior) when primary_model='average'.
     ! ---------------------------------------------------------------------
-    if (USE_SFF .and. PRIMARY_E_FROM_FILE) then
-        ! primary 1D background model sigma1D
-        if (PRIMARY_MODEL_FROM_FILE) then
-            call read_modelParam(grid,airLayers,sigmaPrimary,cUserDef%rFile_Model1D)
+    do it = 1, size(sffCfg)
+        if (sffCfg(it)%ntx == 0 .or. .not. sffCfg(it)%on) cycle
+        if (.not. eAllPrimary%allocated) call create_solnVectorMTX(size(txDict), eAllPrimary)
+        if (trim(sffCfg(it)%value(K_FIELD)) == 'file') then
+            ! primary 1D model sigma1D (primary_model = 'file': SFFConfig checks it)
+            call read_modelParam(grid,airLayers,sigmaPrimary(it),sffCfg(it)%value(K_MODEL_FILE))
+            ! primary E-field: the file lists the data file's transmitters in
+            ! order; this type takes its own
+            call read_solnVectorMTX(grid,eFile,sffCfg(it)%value(K_FIELD_FILE))
+            do iTx = 1, size(txDict)
+                if (trim(txDict(iTx)%tx_type) /= trim(SFF_GROUP_TYPE(it))) cycle
+                if (iTx > eFile%nTx) call errStop('SFF: the primary_field_file '// &
+                    trim(sffCfg(it)%value(K_FIELD_FILE))//' has fewer transmitters than the data file')
+                eAllPrimary%solns(iTx) = eFile%solns(iTx)
+            end do
+            call deall_solnVectorMTX(eFile)
+            if (rank0) write(0,*) 'Read the primary electric field solutions of the '// &
+                trim(SFF_GROUP_TYPE(it))//' transmitters from ',trim(sffCfg(it)%value(K_FIELD_FILE))
         else
-            call errStop('SFF: depth-averaged primary 1D model is not yet implemented')
+            ! internally computed primary (Primary1D): the layered model and
+            ! the primary E-field on the grid, for this type's transmitters
+            ! (primary_model = 'average': the 3D model sigma0 is averaged)
+            pcfg = sff_primary_cfg(it)
+            ptag = sff_output_tag(it)
+            mfile = ''
+            if (trim(sffCfg(it)%value(K_MODEL)) == 'file') mfile = sffCfg(it)%value(K_MODEL_FILE)
+            call primary1d_compute(pcfg, grid, airLayers, trim(mfile), sigmaPrimary(it), eAllPrimary, &
+                                   rank0, sigma0, SFF_GROUP_TYPE(it), ptag)
+            if (rank0) then
+                write(0,*) 'Computed the primary electric field solutions of the '// &
+                    trim(SFF_GROUP_TYPE(it))//' transmitters'
+                if (trim(pcfg%output) == 'modem') then
+                    call write_solnVectorMTX(eAllPrimary, trim(primary1d_esoln_name(pcfg, ptag)), &
+                                             cUserDef%esoln_output)
+                end if
+            end if
         end if
-        ! primary E-field
-        call read_solnVectorMTX(grid,eAllPrimary,cUserDef%rFile_EMsoln)
-#ifdef MPI
-        if (taskid==0) then
-#endif
-        write(0,*) 'Read the primary electric field solutions for',eAllPrimary%nTx,' periods'
-#ifdef MPI
-        end if
-#endif
-    else if (USE_SFF) then
-        ! internally computed primary (Primary1D): the layered model and the
-        ! primary E-field on the grid, for every transmitter
-        ! (rFile_Model1D is empty for primary_model='average': then sigma0 is averaged)
-#ifdef MPI
-        call primary1d_compute(p1d_cfg, grid, airLayers, cUserDef%rFile_Model1D, &
-                               sigmaPrimary, eAllPrimary, taskid==0, sigma0)
-        if (taskid==0) then
-#else
-        call primary1d_compute(p1d_cfg, grid, airLayers, cUserDef%rFile_Model1D, &
-                               sigmaPrimary, eAllPrimary, .true., sigma0)
-#endif
-        write(0,*) 'Computed the primary electric field solutions for',eAllPrimary%nTx,' periods'
-        if (trim(p1d_cfg%output) == 'modem') then
-            call write_solnVectorMTX(eAllPrimary, trim(primary1d_esoln_name(p1d_cfg)), cUserDef%esoln_output)
-        end if
-#ifdef MPI
-        end if
-#endif
+    end do
+    ! the other transmitters keep a zero entry: eAllPrimary stays whole
+    if (eAllPrimary%allocated) then
+        do iTx = 1, size(txDict)
+            if (.not. eAllPrimary%solns(iTx)%allocated) &
+                call create_solnVector(grid, iTx, eAllPrimary%solns(iTx), nPol=txDict(iTx)%nPol)
+        end do
     end if
 
 #ifdef MPI

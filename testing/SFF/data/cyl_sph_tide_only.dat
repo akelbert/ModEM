@@ -1,0 +1,11 @@
+# Cylinder Model - one TIDE transmitter (scope test, Step 5)
+# TxID Period(s) Amplitude Code GG_Lat GG_Lon X Y Z Component Real Imag Error
++ TIDE
+> Ex_Field
+> exp(+i\omega t)
+> [V/m]
+> 0.00
+> 0.000 0.000
+> 1 2
+M2 3.981072E+00 1.0 001-001   45.073  -97.478       45.073      -97.478        0.000 Ex_Field    0.000000E+00    0.000000E+00    1.000000E+05
+M2 3.981072E+00 1.0 021-031   46.873  -93.700       46.873      -93.700        0.000 Ex_Field    0.000000E+00    0.000000E+00    1.000000E+05

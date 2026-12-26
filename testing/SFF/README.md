@@ -20,6 +20,9 @@ The plan, the list of tests and the results log are in
 | `unit/run_step2_intel.sh <buildroot>` | T2.5 and T2.4 with ifx (replays the gnu variants; run the gnu script first) |
 | `unit/run_step3_gnu.sh <buildroot> <global1d>` | Step 3 tests T3.1–T3.8 (the computed primary in `-F` runs; anchors against FWD1D on the dump's grid); `TC=intel` or `unit/run_step3_intel.sh` for ifx, which also compares with the gnu primaries |
 | `unit/run_step4.sh <buildroot>` | Step 4 tests T4.1–T4.7 (`primary_model = 'average'`, both `average_rule`s, and the report on the layered model); `TC=intel` for ifx, which also compares with the gnu primaries |
+| `unit/run_step5.sh <buildroot>` | Step 5 tests T5.1–T5.6 (the per-type configuration: `&forward`, `&forward_mt`, ..., the `spherical_mt` preset and default, the report, `namelist.resolved.nl`, the refusals, mixed MT + TIDE data, and the default vs Cartesian on the (EK) cylinder); `TC=intel` for ifx, which also compares with the gnu run |
+| `unit/surface_e.py cart <sph> <cart> <hs_sph> <hs_cart>`, `norm <none> <modem>` | T5.3: the surface field vs Cartesian (per-cell surface / top-of-air transfer, the halfspace geometry factor divided out), and `'none'` / `'modem'` = iωμ₀G |
+| `make_equator_km.py <cart.rho> <out.rho> [--data sph.dat cart.dat out.dat]` | the (EK) variant: the Cartesian model as a spherical one at the equator, with the same cell widths in km |
 | `unit/average_ref.py [--boundary] <model.rho> <Primary1D.model.prm> [tol]` | T4.2: the depth-averaged model, from true spherical-cell volumes (volume rule) or the median over the side cells (`--boundary`), against the run's |
 | `unit/perturb_rho.py <in.rho> <out.rho> [a]` | adds a deterministic lateral pattern, so that every layer's side cells differ (T4.2) |
 | `unit/side_secondary.py <run dir>` | T4.7: the report's expected side errors vs the run's secondary field one cell in from each side |

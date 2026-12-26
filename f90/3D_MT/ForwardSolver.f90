@@ -17,6 +17,7 @@ use dataspace
 use solnspace
 use emsolve3d
 use transmitters
+use UserCtrl, only: SFF_NGROUPS, SFF_GROUP_TYPE
 
 implicit none
 
@@ -26,17 +27,15 @@ logical, save, public   :: NESTED_BC = .false.
 logical, save, public   :: BC_FROM_RHS_FILE = .false.
 logical, save, public   :: BC_FROM_E0_FILE = .false.
 
-! Secondary field formulation (SFF) controls.
-!  USE_SFF                 -- master switch: compute the forward problem via the
-!                            secondary field formulation (set by the -E job OR the
-!                            optional namelist SFF=.true.). Drives fwd_mechanism_of.
-!  PRIMARY_MODEL_FROM_FILE -- read the 1D background model sigma1D from a file
-!                            (otherwise laterally average the 3D model -- reserved).
-!  PRIMARY_E_FROM_FILE     -- read the primary E-field from a file
-!                            (otherwise compute the 1D primary internally -- reserved).
-logical, save, public   :: USE_SFF = .false.
-logical, save, public   :: PRIMARY_MODEL_FROM_FILE = .false.
-logical, save, public   :: PRIMARY_E_FROM_FILE = .false.
+! Secondary field formulation (SFF) controls, per transmitter type (the index
+! of SFF_GROUP_TYPE: 1 MT, 2 CSEM, 3 TIDE, 4 GLOBAL, 5 SFF; see sff_type_of).
+! Set by SFFConfig.f90 (sff_resolve) from the -E command line or the namelist
+! groups &forward / &forward_<type>, and reported there.
+!  SFF_ON(t)        -- transmitters of type t are computed via the secondary
+!                      field formulation (drives fwd_mechanism_of)
+!  sigmaPrimary(t)  -- their 1D background model, on the grid
+! The primary E-fields of all transmitters are in eAllPrimary (by transmitter).
+logical, save, public   :: SFF_ON(SFF_NGROUPS) = .false.
 
 !=======================================================================
 !Mar. 13, 2011============================== Use only for MT Calculation
@@ -58,7 +57,7 @@ logical, save, public   :: PRIMARY_E_FROM_FILE = .false.
 !in terms of memory usage, will read each from file as needed ...)
 !=======================================================================
   type(solnVectorMTX_t),save,public           ::  eAllPrimary
-  type(modelParam_t),save,public              ::  sigmaPrimary
+  type(modelParam_t),save,public              ::  sigmaPrimary(SFF_NGROUPS)
 
 !  initialization routines (call Fwd version if no sensitivities are
 !     are calculated).  Note that these routines are set up to
@@ -210,24 +209,34 @@ end subroutine unpack_BC_from_file
    ! FWD problem's RHS/source is built (MT boundary conditions, CSEM dipole,
    ! SFF interior anomaly source, TIDE, GLOBAL). This is DECOUPLED from the
    ! data type (txDict%Tx_type), which continues to govern nPol and the data
-   ! functionals. Rule: use the secondary-field formulation ('SFF') whenever
-   ! the SFF override is active (USE_SFF -- set by the -E job or the optional
-   ! namelist SFF=.true., meaning "compute via SFF") OR the transmitter is
-   ! natively 'SFF'; otherwise the transmitter's own type. So an MT (or CSEM /
-   ! TIDE / GLOBAL) data set can be COMPUTED via SFF without changing its data
-   ! functionals. The result is cached in txDict%fwd_mechanism (metadata / file
-   ! headers). Every source-building switch in initSolver*/fwdSetup/fwdSolve
-   ! uses THIS, not Tx_type directly.
+   ! functionals: 'SFF' when SFF_ON is set for the transmitter's type
+   ! (SFFConfig.f90 decides it per type, and always sets it for type SFF),
+   ! otherwise the transmitter's own type. So an MT (or CSEM / TIDE / GLOBAL)
+   ! data set can be COMPUTED via SFF without changing its data functionals.
+   ! The result is cached in txDict%fwd_mechanism (metadata / file headers).
+   ! Every source-building switch in initSolver*/fwdSetup/fwdSolve uses THIS,
+   ! not Tx_type directly.
    function fwd_mechanism_of(iTx) result(mech)
        integer, intent(in) :: iTx
        character(10)       :: mech
-       if (USE_SFF .or. (trim(txDict(iTx)%Tx_type) == 'SFF')) then
+       if (SFF_ON(sff_type_of(iTx))) then
            mech = 'SFF'
        else
            mech = trim(txDict(iTx)%Tx_type)
        end if
        txDict(iTx)%fwd_mechanism = mech
    end function fwd_mechanism_of
+
+   !**********************************************************************
+   ! The index of transmitter iTx's type in SFF_GROUP_TYPE (1..SFF_NGROUPS)
+   function sff_type_of(iTx) result(t)
+       integer, intent(in) :: iTx
+       integer             :: t
+       do t = 1, SFF_NGROUPS
+           if (trim(txDict(iTx)%Tx_type) == trim(SFF_GROUP_TYPE(t))) return
+       end do
+       call errStop('ForwardSolver: unknown transmitter type '//trim(txDict(iTx)%Tx_type))
+   end function sff_type_of
 
    !**********************************************************************
    subroutine initSolver(iTx,sigma,grid,e0,e,comb)
@@ -324,7 +333,7 @@ end subroutine unpack_BC_from_file
       !Call ModelParamToEdge(sigmaTemp,condAnomaly)
       ! sigmaTemp is the anomalous conductivity, map it onto edges
       Call ModelParamToEdge(sigma,edgeCond)
-      Call ModelParamToEdge(sigmaPrimary,condAnomaly)
+      Call ModelParamToEdge(sigmaPrimary(sff_type_of(iTx)),condAnomaly)
       ! compute sigma-sigma1D for the source... NOT PHYSICAL!
       Call linComb_rvector(ONE,edgeCond,MinusONE,condAnomaly,condAnomaly)
 
@@ -432,7 +441,7 @@ end subroutine unpack_BC_from_file
       !Call ModelParamToEdge(sigmaTemp,condAnomaly)
       ! sigmaTemp is the anomalous conductivity, map it onto edges
       Call ModelParamToEdge(sigma,edgeCond)
-      Call ModelParamToEdge(sigmaPrimary,condAnomaly)
+      Call ModelParamToEdge(sigmaPrimary(sff_type_of(iTx)),condAnomaly)
       ! compute sigma-sigma1D for the source... NOT PHYSICAL!
       Call linComb_rvector(ONE,edgeCond,MinusONE,condAnomaly,condAnomaly)
 
@@ -543,7 +552,7 @@ end subroutine unpack_BC_from_file
       !Call ModelParamToEdge(sigmaTemp,condAnomaly)
       ! sigmaTemp is the anomalous conductivity, map it onto edges
       Call ModelParamToEdge(sigma,edgeCond)
-      Call ModelParamToEdge(sigmaPrimary,condAnomaly)
+      Call ModelParamToEdge(sigmaPrimary(sff_type_of(iTx)),condAnomaly)
       ! compute sigma-sigma1D for the source... NOT PHYSICAL!
       Call linComb_rvector(ONE,edgeCond,MinusONE,condAnomaly,condAnomaly)
 
@@ -651,7 +660,7 @@ end subroutine unpack_BC_from_file
       !Call ModelParamToEdge(sigmaTemp,condAnomaly)
       ! sigmaTemp is the anomalous conductivity, map it onto edges
       Call ModelParamToEdge(sigma,edgeCond)
-      Call ModelParamToEdge(sigmaPrimary,condAnomaly)
+      Call ModelParamToEdge(sigmaPrimary(sff_type_of(iTx)),condAnomaly)
       ! compute sigma-sigma1D for the source... NOT PHYSICAL!
       Call linComb_rvector(ONE,edgeCond,MinusONE,condAnomaly,condAnomaly)
 

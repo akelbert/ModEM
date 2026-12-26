@@ -29,7 +29,7 @@ To carry a fix over:
 | 6 | The `-N` namelist template does not run: `&settings` gets `CovType`, which the reader rejects | `5e96df46` | pure | `develop` only |
 | 7 | The `&io` reader reports "section '&forward' was read" | `5e96df46` | pure | `develop` only |
 | 8 | With mixed transmitter types, a transmitter reuses the previous one's RHS (`b0`) | `ee55c24a` | pure | present |
-| 9 | With ifx, the `-N` namelist template does not run: long lines wrap | (this commit) | pure | present |
+| 9 | With ifx, the `-N` namelist template does not run: long lines wrap | `9c08c336` | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 

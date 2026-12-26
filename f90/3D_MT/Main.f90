@@ -11,7 +11,8 @@ module Main
   use ioascii
   use dataio
   use DistortionParam
-  use Primary1D, only: primary1d_configure, primary1D_available, primary1d_cartesian_message
+  use Primary1D, only: primary1d_configure
+  use SFFConfig, only: sff_resolve, sff_check_grid
   implicit none
 
       ! I/O units ... reuse generic read/write units if
@@ -126,77 +127,6 @@ Contains
   end subroutine initAirLayers
 
   ! ***************************************************************************
-  ! * Configure the secondary field formulation (SFF) from the optional
-  ! * namelist (&forward SFF=.true.), used to force SFF for -F / -I whose command
-  ! * line does not carry a primary. Interprets primary_model / primary_field,
-  ! * sets the ForwardSolver flags PRIMARY_MODEL_FROM_FILE / PRIMARY_E_FROM_FILE,
-  ! * and copies the namelist file paths into the canonical rFile_Model1D /
-  ! * rFile_EMsoln consumed by the primary-load path. Three combinations are
-  ! * supported: (1) file/file, (2) file/compute and (3) average/compute. An
-  ! * internally computed primary (2, 3) needs the spherical build.
-  subroutine configure_SFF_from_namelist(cUserDef)
-
-    type(userdef_control), intent(inout) :: cUserDef
-    logical       :: exists
-    character(80) :: pmodel, pfield
-
-    pmodel = adjustl(cUserDef%primary_model)
-    pfield = adjustl(cUserDef%primary_field)
-
-    ! the internal primary needs the spherical build (design 6.11): say so first
-    if (trim(pfield) == 'compute' .and. .not. primary1D_available()) then
-        call errStop(trim(primary1d_cartesian_message()))
-    end if
-
-    ! --- source of the 1D background model sigma1D ---
-    select case (trim(pmodel))
-    case ('file')
-        PRIMARY_MODEL_FROM_FILE = .true.
-        cUserDef%rFile_Model1D = cUserDef%primary_model_file
-        inquire(FILE=cUserDef%rFile_Model1D, EXIST=exists)
-        if (.not. exists) then
-            call errStop('SFF namelist: primary_model_file not found: '//trim(cUserDef%rFile_Model1D))
-        end if
-    case ('average')
-        PRIMARY_MODEL_FROM_FILE = .false.   ! laterally average the 3D model
-    case default
-        call errStop("SFF namelist: primary_model must be 'file' or 'average' (got '"//trim(pmodel)//"')")
-    end select
-
-    ! --- source of the primary E-field ---
-    select case (trim(pfield))
-    case ('file')
-        PRIMARY_E_FROM_FILE = .true.
-        cUserDef%rFile_EMsoln = cUserDef%primary_field_file
-        inquire(FILE=cUserDef%rFile_EMsoln, EXIST=exists)
-        if (.not. exists) then
-            call errStop('SFF namelist: primary_field_file not found: '//trim(cUserDef%rFile_EMsoln))
-        end if
-    case ('compute')
-        PRIMARY_E_FROM_FILE = .false.       ! compute the 1D primary internally
-    case default
-        call errStop("SFF namelist: primary_field must be 'file' or 'compute' (got '"//trim(pfield)//"')")
-    end select
-
-    ! --- validate the supported combinations & guard the reserved pathways ---
-    if (PRIMARY_MODEL_FROM_FILE .and. PRIMARY_E_FROM_FILE) then
-        ! (1) primary_model='file', primary_field='file' -- ACTIVE
-        continue
-    else if (PRIMARY_MODEL_FROM_FILE .and. (.not. PRIMARY_E_FROM_FILE)) then
-        ! (2) primary_model='file', primary_field='compute' -- ACTIVE (Primary1D)
-        continue
-    else if ((.not. PRIMARY_MODEL_FROM_FILE) .and. (.not. PRIMARY_E_FROM_FILE)) then
-        ! (3) primary_model='average', primary_field='compute' -- ACTIVE (Primary1D:
-        ! the 3D model averaged over each earth layer)
-        cUserDef%rFile_Model1D = ''
-    else
-        ! primary_model='average', primary_field='file' -- not a supported pairing
-        call errStop('SFF mode (primary_model=average, primary_field=file) is not supported')
-    end if
-
-  end subroutine configure_SFF_from_namelist
-
-  ! ***************************************************************************
   ! * InitGlobalData is the routine to call to initialize all derived data types
   ! * and other variables defined in modules basics, modeldef, datadef and
   ! * in this module. These include:
@@ -250,21 +180,12 @@ Contains
       end if
     end if
     ! ---------------------------------------------------------------------
-    ! Decide the forward COMPUTATION mechanism (USE_SFF) and how the SFF
-    ! primary is supplied -- the 1D background model sigma1D and the primary
-    ! E-field. The secondary field formulation is activated either by:
-    !   (a) the -E (SECONDARY_FIELD) job, whose command line carries the
-    !       primary model (rFile_Model1D) and E-field (rFile_EMsoln) as
-    !       positional arguments; or
-    !   (b) the optional namelist SFF=.true., which lets -F / -I run the SFF
-    !       for data types (MT/CSEM/TIDE/GLOBAL) whose command line does NOT
-    !       carry a primary -- the primary is then described by the namelist
-    !       primary_model / primary_field (and their *_file paths).
-    ! Three primary-supply combinations are supported (see
-    ! configure_SFF_from_namelist):
-    !   (1) primary_model='file',    primary_field='file'    -- ACTIVE
-    !   (2) primary_model='file',    primary_field='compute' -- ACTIVE (Primary1D)
-    !   (3) primary_model='average', primary_field='compute' -- ACTIVE (Primary1D)
+    ! The forward COMPUTATION mechanism of each transmitter type (the SFF or
+    ! not, and its primary) is resolved below, once the data file has given
+    ! the transmitter types: SFFConfig.f90 (sff_resolve), from the -E command
+    ! line (the primary 1D model rFile_Model1D and E-field rFile_EMsoln) or the
+    ! namelist groups &forward / &forward_<type>. An E-field file with any
+    ! other job gives the boundary conditions.
     ! ---------------------------------------------------------------------
     inquire(FILE=cUserDef%rFile_EMsoln,EXIST=exists)
     if (cUserDef%job==SECONDARY_FIELD) then
@@ -272,13 +193,6 @@ Contains
        if (.not. exists) then
           call errStop('SECONDARY_FIELD (-E) requires a primary E-field solution file (rFile_EMsoln)')
        end if
-       USE_SFF = .true.
-       PRIMARY_MODEL_FROM_FILE = .true.
-       PRIMARY_E_FROM_FILE = .true.
-    elseif (cUserDef%SFF) then
-       ! Namelist-driven SFF override (e.g. for -F / -I).
-       USE_SFF = .true.
-       call configure_SFF_from_namelist(cUserDef)
     elseif (exists) then
        ! Non-SFF job with an E-field file present: use it for BCs only.
        BC_FROM_E0_FILE = .true.
@@ -310,6 +224,17 @@ Contains
 	   call read_dataVectorMTX(allData,cUserDef%rFile_Data)
     else
        call warning('No input data file - unable to set up dictionaries')
+    end if
+
+    !--------------------------------------------------------------------------
+    ! The forward configuration of each transmitter type in the data (sets
+    ! SFF_ON; reported by Mod3DMT on rank 0). The spherical_mt default covers
+    ! -F runs without boundary conditions from a file (Step 6: -J, -I).
+    if (associated(txDict)) then
+       call sff_resolve(cUserDef, cUserDef%job == SECONDARY_FIELD, cUserDef%job == FORWARD, &
+                        NESTED_BC .or. BC_FROM_RHS_FILE .or. BC_FROM_E0_FILE, &
+                        cUserDef%rFile_Model1D, cUserDef%rFile_EMsoln)
+       call sff_check_grid(grid)
     end if
     
     !--------------------------------------------------------------------------

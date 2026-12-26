@@ -646,7 +646,7 @@ Contains
         ! Restrict "+ SFF" blocks to the raw-field data types. Impedance (and
         ! other functionals) for an MT/CSEM/TIDE/GLOBAL problem computed via the
         ! secondary field formulation is obtained through those txTypes together
-        ! with the USE_SFF override -- not through a "+ SFF" data block.
+        ! with the SFF of their type (&forward_<type>, SFFConfig.f90) -- not through a "+ SFF" data block.
         if (iTxt == SFF) then
             select case (iDt)
             case (Ex_Field, Ey_Field, Bx_Field, By_Field, Bz_Field)

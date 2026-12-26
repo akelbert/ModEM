@@ -107,13 +107,16 @@ end subroutine count_number_of_messages_to_RECV
  subroutine create_userdef_control_place_holder
 
 	implicit none
-	integer Nbytes1,Nbytes2,Nbytes3,Nbytes4
+	integer Nbytes1,Nbytes2,Nbytes3,Nbytes4,Nbytes5,Nbytes6
 	!
 	CALL MPI_PACK_SIZE(80*USER_CTRL_N_STRINGS, MPI_CHARACTER, MPI_COMM_WORLD, Nbytes1,  ierr)
 	CALL MPI_PACK_SIZE(USER_CTRL_N_FLOAT_DOUBLES, MPI_DOUBLE_PRECISION, MPI_COMM_WORLD, Nbytes2,  ierr)
 	CALL MPI_PACK_SIZE(USER_CTRL_N_INTEGERS, MPI_INTEGER, MPI_COMM_WORLD, Nbytes3,  ierr)
 	CALL MPI_PACK_SIZE(USER_CTRL_N_LOGICALS, MPI_LOGICAL, MPI_COMM_WORLD, Nbytes4,  ierr)
-	Nbytes=(Nbytes1+Nbytes2+Nbytes3+Nbytes4)+1
+	! the forward configuration groups: 2 logicals and SFF_NKEYS strings each
+	CALL MPI_PACK_SIZE(2*(SFF_NGROUPS+1), MPI_LOGICAL, MPI_COMM_WORLD, Nbytes5,  ierr)
+	CALL MPI_PACK_SIZE(80*SFF_NKEYS*(SFF_NGROUPS+1), MPI_CHARACTER, MPI_COMM_WORLD, Nbytes6,  ierr)
+	Nbytes=(Nbytes1+Nbytes2+Nbytes3+Nbytes4+Nbytes5+Nbytes6)+1
 	!
 	if(.not. associated(userdef_control_package)) then
 		allocate(userdef_control_package(Nbytes))
@@ -127,7 +130,7 @@ end subroutine count_number_of_messages_to_RECV
     implicit none
 
      	type(userdef_control), intent(in)   :: ctrl
-        integer index
+        integer index, ig
         index=1
         ! Characters
         call MPI_Pack(ctrl%job,80*USER_CTRL_N_STRINGS, MPI_CHARACTER, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
@@ -141,9 +144,14 @@ end subroutine count_number_of_messages_to_RECV
 
         ! Logicals
         call MPI_Pack(ctrl%storeSolnsInFile,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
-        call MPI_Pack(ctrl%SFF,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
         call MPI_Pack(ctrl%primary_surface_output,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
         call MPI_Pack(ctrl%primary_qresponse_output,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
+        ! the forward configuration groups (&forward, &forward_<type>)
+        do ig = 0, SFF_NGROUPS
+           call MPI_Pack(ctrl%sff_keys(ig)%SFF_set,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
+           call MPI_Pack(ctrl%sff_keys(ig)%SFF,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
+           call MPI_Pack(ctrl%sff_keys(ig)%key,80*SFF_NKEYS,MPI_CHARACTER, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
+        end do
 
 end subroutine pack_userdef_control
 
@@ -153,7 +161,7 @@ end subroutine pack_userdef_control
     implicit none
 
      	type(userdef_control), intent(in)   :: ctrl
-        integer index
+        integer index, ig
 
        index=1
 
@@ -181,12 +189,7 @@ end subroutine pack_userdef_control
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%wFile_Sens,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
 
    ! Primary Field Info (order must match the derived-type declaration order)
-   call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_model,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
-   call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_model_file,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
-   call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_field,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
-   call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_field_file,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%esoln_output,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
-   call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%external_source_file,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
 
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%rFile_Cov,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%search,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
@@ -203,7 +206,6 @@ end subroutine pack_userdef_control
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%jacobian_output_format,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_solver,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%source_convention,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
-   call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_normalization,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_output,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%average_rule,80, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
 
@@ -214,9 +216,13 @@ end subroutine pack_userdef_control
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%CovType,1, MPI_INTEGER,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%output_level,1, MPI_INTEGER,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%storeSolnsInFile,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
-   call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%SFF,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_surface_output,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_qresponse_output,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
+   do ig = 0, SFF_NGROUPS
+      call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%sff_keys(ig)%SFF_set,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
+      call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%sff_keys(ig)%SFF,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
+      call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%sff_keys(ig)%key,80*SFF_NKEYS, MPI_CHARACTER,MPI_COMM_WORLD, ierr)
+   end do
 
 end subroutine unpack_userdef_control
 
@@ -225,6 +231,7 @@ subroutine check_userdef_control_MPI (which_proc,ctrl)
 
      	type(userdef_control), intent(inout)   :: ctrl
     character(20), intent(in)           :: which_proc
+    integer                             :: ig, k
 
     write(6,*)trim(which_proc),' : ctrl%wFile_Sens ',trim(ctrl%wFile_Sens)
     write(6,*)trim(which_proc),' : ctrl%lambda ',(ctrl%lambda)
@@ -244,22 +251,6 @@ subroutine check_userdef_control_MPI (which_proc,ctrl)
     write(6,*)trim(which_proc),' : ctrl%rFile_Config ',trim(ctrl%rFile_Config)
     write(6,*)trim(which_proc),' : ctrl%rFile_Prior ',trim(ctrl%rFile_Prior)
 
-    if (trim(ctrl % primary_model) /= 'n') then ! 'hidden option' only print if it has been set via namelist
-        write(6,*)trim(which_proc),' : ctrl%primary_model',trim(ctrl%primary_model)
-    end if
-
-    if (trim(ctrl % primary_model_file) /= 'n') then ! 'hidden option' only print if it has been set via namelist
-        write(6,*)trim(which_proc),' : ctrl%primary_model_file',trim(ctrl%primary_model_file)
-    end if
-
-    if (trim(ctrl % primary_field) /= 'n') then ! 'hidden option' only print if it has been set via namelist
-        write(6,*)trim(which_proc),' : ctrl%primary_field',trim(ctrl%primary_field)
-    end if
-
-    if (trim(ctrl % primary_field_file) /= 'n') then ! 'hidden option' only print if it has been set via namelist
-        write(6,*)trim(which_proc),' : ctrl%primary_field_file',trim(ctrl%primary_field_file)
-    end if
-
     if (trim(ctrl % esoln_output) /= 'ALL') then ! only print if it has been set to something non-default via namelist
         write(6,*)trim(which_proc),' : ctrl%esoln_output',trim(ctrl%esoln_output)
     end if
@@ -267,9 +258,15 @@ subroutine check_userdef_control_MPI (which_proc,ctrl)
     write(6,*)trim(which_proc),' : ctrl%prefix ',trim(ctrl%prefix)
     write(6,*)trim(which_proc),' : ctrl%storeSolnsInfile ',ctrl%storeSolnsInfile
 
-    if (ctrl%SFF) then ! 'hidden option' only print if it has been set via namelist
-        write(6,*)trim(which_proc),' : ctrl%SFF',ctrl%SFF
-    end if
+    ! the forward configuration groups that set anything
+    do ig = 0, SFF_NGROUPS
+        if (ctrl%sff_keys(ig)%SFF_set) write(6,*)trim(which_proc),' : &',trim(SFF_GROUP_NAME(ig)), &
+            ' SFF ',ctrl%sff_keys(ig)%SFF
+        do k = 1, SFF_NKEYS
+            if (trim(ctrl%sff_keys(ig)%key(k)) /= SFF_UNSET) write(6,*)trim(which_proc),' : &', &
+                trim(SFF_GROUP_NAME(ig)),' ',trim(SFF_KEY_NAME(k)),' ',trim(ctrl%sff_keys(ig)%key(k))
+        end do
+    end do
 
 end subroutine check_userdef_control_MPI
 !********************************************************************

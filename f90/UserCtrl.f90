@@ -24,6 +24,33 @@ module UserCtrl
   character(len=*), parameter :: MODEM_NAMELIST = 'namelist.modem.nl'
 
   ! ***************************************************************************
+  ! * The forward configuration groups of the namelist (SFF, its primary): group
+  ! * 0 is &forward, for every transmitter type in the run; groups 1.. are
+  ! * &forward_<type> for one transmitter type each (SFF_GROUP_TYPE). A key a
+  ! * group does not set stays unset: SFF_UNSET for the strings, SFF_set =
+  ! * .false. for SFF. Nothing is inferred from a key being left out here; the
+  ! * resolution, the defaults and the checks are in 3D_MT/SFFConfig.f90.
+  integer, parameter          :: SFF_NGROUPS = 5
+  character(len=*), parameter :: SFF_UNSET = '<unset>'
+  character(len=8), parameter :: SFF_GROUP_TYPE(0:SFF_NGROUPS) = &
+       [character(len=8) :: 'ALL', 'MT', 'CSEM', 'TIDE', 'GLOBAL', 'SFF']
+  character(len=16), parameter :: SFF_GROUP_NAME(0:SFF_NGROUPS) = &
+       [character(len=16) :: 'forward', 'forward_mt', 'forward_csem', 'forward_tide', &
+                             'forward_global', 'forward_sff']
+  integer, parameter          :: SFF_NKEYS = 7   ! the string keys of sff_keys_t
+  character(len=24), parameter :: SFF_KEY_NAME(SFF_NKEYS) = &
+       [character(len=24) :: 'preset', 'primary_model', 'primary_model_file', 'primary_field', &
+                             'primary_field_file', 'external_source_file', 'primary_normalization']
+
+  type :: sff_keys_t
+     logical       :: SFF_set = .false.   ! the group sets SFF
+     logical       :: SFF = .false.
+     ! preset, primary_model, primary_model_file, primary_field,
+     ! primary_field_file, external_source_file, primary_normalization
+     character(80) :: key(SFF_NKEYS) = SFF_UNSET
+  end type sff_keys_t
+
+  ! ***************************************************************************
   ! * userdef_control contains the list of all essential input information currently
   ! * read in from fn_startup.
   type :: userdef_control
@@ -54,16 +81,6 @@ module UserCtrl
 	character(80)       :: wFile_dModel
 	character(80)       :: wFile_EMsoln, wFile_EMrhs, wFile_Sens
 
-   ! Primary Field information (for the secondary field formulation, SFF)
-   ! primary_model: source of the 1D background model sigma1D, 'file' | 'average'
-   !                ('average' = laterally average the 3D model at each depth)
-   ! primary_field: source of the primary E-field, 'file' | 'compute'
-   !                ('compute' = compute the 1D primary internally)
-   character(80)       :: primary_model
-   character(80)       :: primary_model_file
-   character(80)       :: primary_field
-   character(80)       :: primary_field_file
-
    ! Output granularity for the EM solution (wFile_EMsoln, e.g. the -E job's
    ! total field): 'ALL' (default) writes every transmitter/polarization
    ! into ONE combined .esoln, exactly as before. 'PER_PERIOD' writes one
@@ -76,9 +93,6 @@ module UserCtrl
    ! specifically. See ioMod/ioAscii.f90's write_solnVectorMTX.
    character(80)       :: esoln_output
     
-   ! External source file location
-   character(80)       :: external_source_file
-
 	! Specify covariance configuration
 	character(80)       :: rFile_Cov
 
@@ -103,7 +117,6 @@ module UserCtrl
     ! 3D_MT/Primary1D.f90 and docs/SFF_internal_primary_implementation.md
     character(80)       :: primary_solver          ! 'S1' | 'S2'
     character(80)       :: source_convention       ! 'auto' | output_convention preset | 'NATIVE'
-    character(80)       :: primary_normalization   ! 'auto' | 'modem' | 'none'   (&forward)
     character(80)       :: primary_output          ! 'off' | 'modem' | 'global'
     character(80)       :: average_rule            ! primary_model='average': 'boundary' | 'volume'
 
@@ -125,22 +138,25 @@ module UserCtrl
     ! Used for storing E-fields in files (works with prefix above)
     logical             :: storeSolnsInFile
 
-    ! Secondary field formulation on/off switch
-    ! only used when ModEM is built with spherical
-    logical             :: SFF
-
     ! Internal 1D primary output switches (&primary1d)
     logical             :: primary_surface_output
     logical             :: primary_qresponse_output
+    ! The forward configuration (SFF or not, and its primary) as the namelist
+    ! gives it, per group: sff_keys(0) is &forward (every transmitter type),
+    ! sff_keys(1:) are &forward_mt, &forward_csem, &forward_tide,
+    ! &forward_global and &forward_sff. Keys left out stay unset
+    ! (SFF_UNSET, SFF_set = .false.); 3D_MT/SFFConfig.f90 resolves them.
+    ! Packed separately from the fields above (Sub_MPI.f90).
+    type(sff_keys_t)    :: sff_keys(0:SFF_NGROUPS)
   end type userdef_control
 
   ! Increment these when adding a new field to userdef_control
   ! These are used in Sub_MPI.f90 to pack/send/recieve the userdef_control
   ! package.
-  integer, parameter :: USER_CTRL_N_STRINGS = 42
+  integer, parameter :: USER_CTRL_N_STRINGS = 36
   integer, parameter :: USER_CTRL_N_INTEGERS = 2
   integer, parameter :: USER_CTRL_N_FLOAT_DOUBLES =  3
-  integer, parameter :: USER_CTRL_N_LOGICALS = 4
+  integer, parameter :: USER_CTRL_N_LOGICALS = 3
 
 Contains
 
@@ -177,12 +193,7 @@ Contains
   	ctrl%rFile_Prior = 'n'
   	ctrl%wFile_Sens = 'n'
   	ctrl%rFile_Cov = 'n'
-    ctrl%primary_field = 'n'
-    ctrl%primary_field_file = 'n'
-    ctrl%primary_model = 'n'
-    ctrl%primary_model_file ='n'
     ctrl%esoln_output = 'ALL'
-    ctrl%external_source_file = 'n'
 #ifdef HDF5
     ctrl%data_input_format ='HDF5'
     ctrl%data_output_format ='HDF5'
@@ -207,10 +218,9 @@ Contains
     ctrl%output_level = 3
 	  ctrl%prefix = 'n'
 	  ctrl%storeSolnsInFile = .false.
-    ctrl%SFF = .false.
+    ctrl%sff_keys(:) = sff_keys_t()
     ctrl%primary_solver = 'S1'
     ctrl%source_convention = 'auto'
-    ctrl%primary_normalization = 'auto'
     ctrl%primary_output = 'off'
     ctrl%average_rule = 'boundary'
     ctrl%primary_surface_output = .false.
@@ -1031,7 +1041,7 @@ Contains
      type(userdef_control), intent(inout)   :: ctrl
 
      logical :: namelist_exists
-     integer :: nl_fid, iostat
+     integer :: nl_fid, iostat, ig
 
      character(len=256) :: iomsg
 
@@ -1064,6 +1074,13 @@ Contains
 
      call process_nml_section_forward(ctrl, nl_fid)
      rewind(nl_fid) 
+
+     ! &forward_mt, &forward_csem, ...: the forward configuration of one
+     ! transmitter type each (SFFConfig.f90)
+     do ig = 1, SFF_NGROUPS
+        call process_nml_section_forward_type(ctrl, nl_fid, ig)
+        rewind(nl_fid)
+     end do
 
      ! read in both builds, so that a Cartesian run asking for an internal
      ! primary can be refused with a clear message (Primary1D)
@@ -1201,6 +1218,9 @@ Contains
 
   subroutine process_nml_section_forward(ctrl, nl_fid)
 
+     ! &forward: esoln_output, and the forward configuration for every
+     ! transmitter type in the run (group 0; see sff_read_keys)
+
      implicit none
 
      type (userdef_control), intent(inout) :: ctrl
@@ -1211,29 +1231,17 @@ Contains
 
      ! Namelist - &forward - section
      logical :: SFF
-     character(len=80) :: primary_model
-     character(len=80) :: primary_model_file
-     character(len=80) :: primary_field
-     character(len=80) :: primary_field_file
+     character(len=80) :: preset, primary_model, primary_model_file, primary_field
+     character(len=80) :: primary_field_file, external_source_file, primary_normalization
      character(len=80) :: esoln_output
-     character(len=80) :: external_source_file
-     character(len=80) :: primary_normalization
 
+     namelist /forward/ SFF, preset, primary_model, primary_model_file, &
+                        primary_field, primary_field_file, &
+                        esoln_output, external_source_file, &
+                        primary_normalization
 
-     namelist /forward/ SFF, primary_model, primary_model_file, &
-                             primary_field, primary_field_file, &
-                             esoln_output, external_source_file, &
-                             primary_normalization
-
-     sff = ctrl % SFF
-     primary_model = ctrl % primary_model
-     primary_model_file = ctrl % primary_model_file
-     primary_field = ctrl % primary_field
-     primary_field_file = ctrl % primary_field_file
      esoln_output = ctrl % esoln_output
-     external_source_file = ctrl % external_source_file
-     primary_normalization = ctrl % primary_normalization
-
+     call init_keys(.false.)
      read(nl_fid, nml=forward, iostat=iostat, iomsg=iomsg) 
      if (iostat /= 0) then
         ! Returns true if we have read to the EOF. Meaning that the section was not present (iostat == -1)
@@ -1247,6 +1255,20 @@ Contains
         write(0,*) "ERROR: Processing namelist section '&forward': ", trim(iomsg)
         call ModEM_abort()
      end if
+     call store_keys(ctrl % sff_keys(0))
+
+     ! Was SFF given? A namelist read leaves an absent key at its initial
+     ! value, so read the section again from the other initial value: the two
+     ! results differ only if SFF is not in the file.
+     rewind(nl_fid)
+     call init_keys(.true.)
+     read(nl_fid, nml=forward, iostat=iostat, iomsg=iomsg)
+     if (iostat /= 0) then
+        write(0,*) "ERROR: Processing namelist section '&forward' (second read): ", trim(iomsg)
+        call ModEM_abort()
+     end if
+     ctrl % sff_keys(0) % SFF_set = (SFF .eqv. ctrl % sff_keys(0) % SFF)
+     if (.not. ctrl % sff_keys(0) % SFF_set) ctrl % sff_keys(0) % SFF = .false.
 
      write(0,*) "Optional namelist section '&forward' was read!"
 
@@ -1258,33 +1280,135 @@ Contains
                       "'PER_PERIOD_MODE' (got '"//trim(esoln_output)//"')"
            call ModEM_abort()
      end select
-
-     ctrl % SFF = sff
-     ctrl % primary_model = primary_model
-     ctrl % primary_model_file = primary_model_file
-     ctrl % primary_field = primary_field
-     ctrl % primary_field_file = primary_field_file
      ctrl % esoln_output = esoln_output
-     ctrl % external_source_file = external_source_file
-     ctrl % primary_normalization = primary_normalization
+
+  contains
+
+     subroutine init_keys(sff0)
+        logical, intent(in) :: sff0
+        SFF = sff0
+        preset = SFF_UNSET; primary_model = SFF_UNSET; primary_model_file = SFF_UNSET
+        primary_field = SFF_UNSET; primary_field_file = SFF_UNSET
+        external_source_file = SFF_UNSET; primary_normalization = SFF_UNSET
+     end subroutine init_keys
+
+     subroutine store_keys(k)
+        type(sff_keys_t), intent(inout) :: k
+        k % SFF = SFF
+        k % key = [character(len=80) :: preset, primary_model, primary_model_file, primary_field, &
+                   primary_field_file, external_source_file, primary_normalization]
+     end subroutine store_keys
 
   end subroutine process_nml_section_forward
 
+  subroutine process_nml_section_forward_type(ctrl, nl_fid, ig)
+
+     ! &forward_mt, &forward_csem, &forward_tide, &forward_global, &forward_sff:
+     ! the forward configuration of one transmitter type (group ig). The keys
+     ! are those of &forward's configuration; more may follow per type.
+
+     implicit none
+
+     type (userdef_control), intent(inout) :: ctrl
+     integer, intent(in) :: nl_fid, ig
+
+     integer :: iostat, pass
+     character (len=256) :: iomsg
+     character (len=16) :: gname
+
+     logical :: SFF
+     character(len=80) :: preset, primary_model, primary_model_file, primary_field
+     character(len=80) :: primary_field_file, external_source_file, primary_normalization
+
+     namelist /forward_mt/ SFF, preset, primary_model, primary_model_file, primary_field, &
+                           primary_field_file, external_source_file, primary_normalization
+     namelist /forward_csem/ SFF, preset, primary_model, primary_model_file, primary_field, &
+                             primary_field_file, external_source_file, primary_normalization
+     namelist /forward_tide/ SFF, preset, primary_model, primary_model_file, primary_field, &
+                             primary_field_file, external_source_file, primary_normalization
+     namelist /forward_global/ SFF, preset, primary_model, primary_model_file, primary_field, &
+                               primary_field_file, external_source_file, primary_normalization
+     namelist /forward_sff/ SFF, preset, primary_model, primary_model_file, primary_field, &
+                            primary_field_file, external_source_file, primary_normalization
+
+     gname = SFF_GROUP_NAME(ig)
+     ! two reads, from opposite initial SFF values: they differ only if SFF is
+     ! not in the section (as for &forward)
+     do pass = 1, 2
+        SFF = (pass == 2)
+        preset = SFF_UNSET; primary_model = SFF_UNSET; primary_model_file = SFF_UNSET
+        primary_field = SFF_UNSET; primary_field_file = SFF_UNSET
+        external_source_file = SFF_UNSET; primary_normalization = SFF_UNSET
+        if (pass == 2) rewind(nl_fid)
+        select case (ig)
+        case (1); read(nl_fid, nml=forward_mt, iostat=iostat, iomsg=iomsg)
+        case (2); read(nl_fid, nml=forward_csem, iostat=iostat, iomsg=iomsg)
+        case (3); read(nl_fid, nml=forward_tide, iostat=iostat, iomsg=iomsg)
+        case (4); read(nl_fid, nml=forward_global, iostat=iostat, iomsg=iomsg)
+        case (5); read(nl_fid, nml=forward_sff, iostat=iostat, iomsg=iomsg)
+        end select
+        if (iostat /= 0) then
+           if (IS_IOSTAT_END(iostat)) return     ! the section is not in the file
+           write(0,*) "ERROR: Processing namelist section '&"//trim(gname)//"': ", trim(iomsg)
+           call ModEM_abort()
+        end if
+        if (pass == 1) then
+           ctrl % sff_keys(ig) % SFF = SFF
+           ctrl % sff_keys(ig) % key = [character(len=80) :: preset, primary_model, primary_model_file, &
+                primary_field, primary_field_file, external_source_file, primary_normalization]
+        else
+           ctrl % sff_keys(ig) % SFF_set = (SFF .eqv. ctrl % sff_keys(ig) % SFF)
+           if (.not. ctrl % sff_keys(ig) % SFF_set) ctrl % sff_keys(ig) % SFF = .false.
+        end if
+     end do
+     write(0,*) "Optional namelist section '&"//trim(gname)//"' was read!"
+
+  end subroutine process_nml_section_forward_type
+
   subroutine gen_nml_section_forward(nl_fid)
+
+      ! &forward and the &forward_<type> groups. The template sets no
+      ! forward-configuration key in &forward (they would apply to every
+      ! transmitter type); the spherical build writes &forward_mt with the
+      ! spherical_mt preset, its default for MT data in -F runs, explicitly.
 
       implicit none
 
       integer :: nl_fid
 
       write(nl_fid, '(a)') '&forward'
-      write(nl_fid, '(a)') '    SFF = .false.  ! .true. forces the secondary field formulation (SFF)'
-      write(nl_fid, '(a)') '    primary_model = "file"      ! source of the 1D model: "file" | "average"'
-      write(nl_fid, '(a)') '    primary_model_file = "none" ! 1D model file when primary_model = "file"'
-      write(nl_fid, '(a)') '    primary_field = "file"      ! source of the primary E-field: "file" | "compute"'
-      write(nl_fid, '(a)') '    primary_field_file = "none" ! primary E-field (.esoln) when primary_field = "file"'
       write(nl_fid, '(a)') '    esoln_output = "ALL"        ! EM solution output granularity: "ALL" | "PER_PERIOD" | "PER_PERIOD_MODE"'
-      write(nl_fid, '(a)') '    external_source_file = "none"   ! lets you set up an external source in spherical harmonics = "file"'
-      write(nl_fid, '(a)') '    primary_normalization = "auto"  ! primary E scale: "auto" | "modem" (1/(i omega mu0 G)) | "none"'
+      write(nl_fid, '(a)') '    ! The keys below configure the forward computation of EVERY transmitter type in the'
+      write(nl_fid, '(a)') '    ! run; to configure one type, use its group (&forward_mt, &forward_tide, ...) instead.'
+      write(nl_fid, '(a)') '    ! Setting them both here and in a &forward_<type> group is an error.'
+      write(nl_fid, '(a)') '    !   SFF = .true. | .false.        secondary field formulation (SFF) on or off'
+      write(nl_fid, '(a)') '    !   preset = "spherical_mt"       spherical build, MT data only (see &forward_mt)'
+      write(nl_fid, '(a)') '    !   primary_model = "average" | "file"      1D model of the primary'
+      write(nl_fid, '(a)') '    !   primary_model_file = "..."              when primary_model = "file"'
+      write(nl_fid, '(a)') '    !   primary_field = "compute" | "file"      the primary E-field (compute: spherical build)'
+      write(nl_fid, '(a)') '    !   primary_field_file = "..."              when primary_field = "file" (.esoln)'
+      write(nl_fid, '(a)') '    !   external_source_file = "..."            spherical-harmonic source (use b); needed for'
+      write(nl_fid, '(a)') '    !                                           a computed primary of non-MT transmitters'
+      write(nl_fid, '(a)') '    !   primary_normalization = "auto" | "modem" | "none"'
+      write(nl_fid, '(a)') '/'
+      write(nl_fid, '(a)') '&forward_mt'
+#ifdef BUILD_SPHERICAL
+      write(nl_fid, '(a)') '    ! MT transmitters. spherical_mt: SFF with the internally computed primary of the'
+      write(nl_fid, '(a)') '    ! depth-averaged model (the MT plane-wave preset source); the run prints every'
+      write(nl_fid, '(a)') '    ! setting it implies. It is also what MT data get in -F runs when no group sets'
+      write(nl_fid, '(a)') '    ! the forward configuration. SFF = .false. instead: legacy quasi-1D BCs.'
+      write(nl_fid, '(a)') '    preset = "spherical_mt"'
+#else
+      write(nl_fid, '(a)') '    ! MT transmitters: legacy quasi-1D BCs unless SFF = .true. with file primaries'
+      write(nl_fid, '(a)') '    ! (primary_model = "file", primary_field = "file"; the Cartesian build cannot'
+      write(nl_fid, '(a)') '    ! compute one, and preset = "spherical_mt" is an error here).'
+      write(nl_fid, '(a)') '    SFF = .false.'
+#endif
+      write(nl_fid, '(a)') '/'
+      write(nl_fid, '(a)') '&forward_tide'
+      write(nl_fid, '(a)') '    ! TIDE transmitters (and likewise &forward_csem, &forward_global): their own source'
+      write(nl_fid, '(a)') '    ! unless SFF = .true., which needs external_source_file or primary_field = "file".'
+      write(nl_fid, '(a)') '    SFF = .false.'
       write(nl_fid, '(a)') '/'
 
   end subroutine gen_nml_section_forward
@@ -1382,7 +1506,9 @@ Contains
            if (lowercase_ascii(line(1:13)) == '&spherical_mt') then
               write(0,*) "WARNING: namelist section '&spherical_mt' in ", trim(MODEM_NAMELIST), &
                          " is no longer supported and is ignored. ModEM does not rotate the grid", &
-                         " or the data (fake_grid, fake_center_latlon, fake_data_orientation)."
+                         " or the data (fake_grid, fake_center_latlon, fake_data_orientation).", &
+                         " (The SFF configuration of MT data in spherical coordinates is the preset", &
+                         " 'spherical_mt' of &forward_mt.)"
               return
            end if
         end if
@@ -1410,9 +1536,9 @@ Contains
 
      ! Options of the internally computed 1D primary field (3D_MT/Primary1D.f90).
      ! They are those of ModEM-global1d's FWD1D, which has them as compile-time
-     ! parameters and command-line arguments. primary_normalization is in
-     ! &forward; the layered model and the arbitrary source file are &forward's
-     ! primary_model_file and external_source_file.
+     ! parameters and command-line arguments. They apply to every computed
+     ! primary; the layered model, the arbitrary source file and the
+     ! normalization are keys of &forward / &forward_<type>.
 
      implicit none
 

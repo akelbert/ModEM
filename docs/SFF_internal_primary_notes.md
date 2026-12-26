@@ -16,6 +16,51 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-26 (Step 5: the forward configuration per transmitter type)
+- **Namelist groups per type** (user decision): `&forward` applies to every transmitter type
+  in the run; `&forward_mt`, `&forward_csem`, `&forward_tide`, `&forward_global` and
+  `&forward_sff` apply to one type each. They can hold more than the SFF keys later. The SFF
+  keys in each group: `SFF`, `preset`, `primary_model[_file]`, `primary_field[_file]`,
+  `external_source_file`, `primary_normalization`. `&forward` keeps `esoln_output`. Setting
+  SFF keys in `&forward` and in a `&forward_<type>` group in the same file is an error.
+- **`preset = 'spherical_mt'`** (user decision) turns the SFF on, so `SFF` need not be set,
+  and sets `primary_model = 'average'`, `primary_field = 'compute'`, no source file, and
+  `primary_normalization = 'auto'`. Any key set next to it overrides it, and the report says
+  so. It is allowed only in `&forward_mt`, or in `&forward` when every transmitter in the data
+  is MT. It is an error in the Cartesian build, and so are `SFF = .false.` or a source file
+  with it.
+- **Nothing is assumed from a missing group** (user requirement). Without a preset, a group
+  that sets any key must set `SFF`. `SFF = .true.` must also give `primary_model` and
+  `primary_field`. A non-MT type with `'compute'` and no `external_source_file` is an error.
+  With no group for a type:
+  - MT gets `spherical_mt` only in a spherical-build `-F` run with no file boundary
+    conditions (nested, RHS, E0); otherwise the legacy boundary conditions, with the reason
+    in the report;
+  - CSEM, TIDE and GLOBAL keep their own source;
+  - the SFF type is an error (it has no source of its own).
+  Step 6 extends the default to `-I` and the sensitivity jobs.
+- **`-E` runs** keep their command-line primary for every type; any SFF key in the namelist is
+  an error there.
+- **Every run prints the resolved configuration** (rank 0): per type, the mechanism and each
+  key with where its value came from (set, preset, default, command line), the `&primary1d`
+  options, the source and the notes. It also writes `namelist.resolved.nl`, which reruns the
+  same configuration (T5.5: identical data). Code: `3D_MT/SFFConfig.f90`. `sigmaPrimary` and
+  the on/off flags are per type in `ForwardSolver`. A computed primary's output files carry a
+  `.<TYPE>` tag only when more than one type computes one.
+- **Why (E) is not the spherical twin of the Cartesian cylinder:** `shift_origin.py` keeps the
+  widths in degrees, so at the equator the east-west cells are 1/cos 46° = 1.4 times wider
+  than the Cartesian ones, and so is the cylinder. The (E)-vs-Cartesian difference is mostly a
+  different model. (EK) (`make_equator_km.py`) converts the Cartesian widths at 111.195 km per
+  degree. T5.2 gates (EK): 1.9 % / 0.76° worst at all sites (1000 s, edge sites). (U) is
+  informational (ZXY 4.6 %), because its cells converge and its frame turns by up to ±3°.
+- **The halfspace factor 1.151 (T5.3) is air geometry, not a field error.** The ratio
+  (surface E / top-of-air E), spherical over Cartesian, is 1.1510 with a spread of 7.8e-4 over
+  cells, periods and modes. In a thin air shell the degree-1 field goes as αr + β/r², not
+  linearly. This gives 3b²/(a² + ab + b²) = 1.149 for a = 6371 km, b = a + 1000 km (1.147–1.149
+  with the finite C of the earth). Z is not affected: the halfspace Z is within 0.11 % of the
+  analytic value in (U), (E) and (EK). T5.3 divides out this constant and compares the
+  transfer per cell, with the same component in both codes.
+
 ### 2026-12-26 (Step 4 amendment: the boundary rule and the report)
 - **`primary_model = 'average'` takes the side median by default** (user decision): per earth
   layer, the median of ln σ over the side cells (the outermost ring, unweighted). The volume
@@ -206,6 +251,9 @@ rely on. They are committed so that people and Claude read the same notes.
   the step **and** the user has approved it.
 
 ### Still open
+- Rename `external_source_file` to `primary_source_file`? (asked, not decided)
+- A `primary_normalization` that puts E = 1 (or H = 1) at the surface of the 1D primary at the
+  region centre, independent of the air layers (proposed after Step 5, not decided).
 - Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.
 
 ---

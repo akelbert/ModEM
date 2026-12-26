@@ -28,6 +28,7 @@ target_sources(${MODEM_EXE}
     PRIVATE GridDef.f90
     PRIVATE Main.f90
     PRIVATE Primary1D.f90
+    PRIVATE SFFConfig.f90
     PRIVATE SolnSpace.f90
     PRIVATE SolverSens.f90
     PRIVATE Sub_MPI.f90

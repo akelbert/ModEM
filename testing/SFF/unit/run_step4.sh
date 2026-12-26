@@ -96,7 +96,7 @@ gate run avg_pert_U_vol   pert_U.rho        "$D/cyl_sph_3per.dat"   nl_avg_vol.n
 wait
 if run avg_file_refuse "$TESTDATA/Halfspace+Spherical.rho" "$D/cyl_sph_3per.dat" nl_avg_file.nl > /dev/null; then
     echo "FAIL  'average' with primary_field = 'file' ran"; NFAIL=$((NFAIL+1))
-elif sed ':a;N;$!ba;s/\n //g' avg_file_refuse/run.log | grep -q "primary_model=average, primary_field=file) is not supported"; then
+elif sed ':a;N;$!ba;s/\n //g' avg_file_refuse/run.log | grep -q "primary_model = 'average' with primary_field = 'file' is not supported"; then
     echo "PASS  'average' with primary_field = 'file' stops with a message"
 else
     echo "FAIL  'average' with primary_field = 'file' stopped without the expected message"; NFAIL=$((NFAIL+1))

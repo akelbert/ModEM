@@ -446,34 +446,44 @@ at the sides per period, and the options. Added tests:
 
 ---
 
-## 7. Step 5: SFF on by default for spherical MT (use a), plus the namelist keys
+## 7. Step 5: the forward configuration per transmitter type, and SFF by default for spherical MT
+
+(Rewritten 2026-12-26 after the user's per-type decision; notes, Step 5. Code:
+`3D_MT/SFFConfig.f90`.)
 
 **Implement:**
-- `SFF` becomes tri-state: when unset, it defaults to `gridCoords == SPHERICAL`. The namelist
-  template shows the default for the build.
-- The default applies only to `Tx_type == 'MT'`.
-  - An explicit `SFF=.true.` forces SFF on all transmitters. Non-MT transmitters then require
-    use (b), an `external_source_file`, so an MT preset is never applied to a CSEM, TIDE or GLOBAL
-    source.
-  - An explicit `SFF=.false.` is today's path.
-- `primary_normalization`, and the header record of the source and normalization applied.
-- MPI pack/unpack of all the new keys.
+- Namelist groups: `&forward` (every type) and `&forward_mt`, `&forward_csem`,
+  `&forward_tide`, `&forward_global`, `&forward_sff` (one type each), with the keys `SFF`,
+  `preset`, `primary_model[_file]`, `primary_field[_file]`, `external_source_file` and
+  `primary_normalization`. Keys in `&forward` and in a type group together are an error.
+- `preset = 'spherical_mt'` (in `&forward_mt`, or `&forward` with MT-only data; an error in
+  the Cartesian build): SFF on, `'average'`, `'compute'`, no source, normalization `'auto'`.
+  Keys set next to it override it.
+- Without a preset, `SFF` must be set, and `SFF = .true.` needs `primary_model` and
+  `primary_field`. A non-MT type that computes its primary needs an `external_source_file`.
+- Defaults when a type has no group: MT in a spherical `-F` run without file BCs gets the
+  preset; otherwise MT, CSEM, TIDE and GLOBAL keep their current mechanism. The SFF type
+  with no group is an error. `-E` keeps its command-line primary, and namelist SFF keys are
+  an error there.
+- Per type in `ForwardSolver`: `SFF_ON`, `sigmaPrimary`, and `sff_type_of(iTx)`. The primary
+  is loaded or computed per type in `Mod3DMT.f90`.
+- The report (every key, its value and its origin) and `namelist.resolved.nl`, rank 0. The
+  `-N` template writes the build's configuration.
+- MPI pack/unpack of every group.
 
-**Tests (the main check against brute-force Cartesian modelling):**
-- T5.1 **Halfspace, four ways** for (E) and (U): Cartesian (B1), spherical SFF default,
-  spherical `SFF=.false.` (B2), and analytic (B4).
-- T5.2 **Cylinder:** spherical SFF default vs Cartesian, for (E) and (U), Z and tipper, with
-  profile plots. The gates are in §1.
-- T5.3 Field magnitude and **sign**: with `'modem'`, both modes match Cartesian's two
-  polarizations at the near-1D sites in (E). In (U), compare after the 2×2 local-frame
-  recombination. The ratio between `'none'` and `'modem'` is exactly `iωμ₀G`.
-- T5.4 Latitude invariance of Z between (E) and (U).
-- T5.5 Scope:
-  - CSEM, TIDE and GLOBAL transmitters are not switched by the default.
-  - An explicit `SFF=.true.` with no source file on a non-MT transmitter gives a clear error.
-  - With a source file, it runs as use (b).
-- T5.6 Regression: Cartesian identical to B1; spherical `SFF=.false.` identical to B2; B3
-  identical. gfortran vs ifx for T5.1 and T5.2. Full 6-period templates at the end.
+**Tests** (`testing/SFF/unit/run_step5.sh`, gnu and `TC=intel`):
+- T5.1 Halfspace, default (no namelist), for (U), (E) and (EK), and with the preset set in
+  `&forward_mt` and in `&forward`: vs the analytic Z, within 0.15 %.
+- T5.2 Cylinder, default, vs Cartesian: (EK) within 5 % / 1° at all sites, 2 % / 1° at the
+  near-1D sites. (U), and legacy BCs, informational.
+- T5.3 The field vs Cartesian (`surface_e.py cart`): after dividing out the constant halfspace
+  geometry factor, the per-cell transfer at the east corners within 3 % / 2°, the same sign.
+  `'none'` vs `'modem'` is exactly `iωμ₀G` on every edge.
+- T5.4 (E) vs (U), halfspace: the same data.
+- T5.5 Per type: mixed MT + TIDE data, default and with TIDE on SFF (use b). Each type's data
+  equal its single-type run. Every refusal stops with its message. Report checks. The resolved
+  namelist reruns the same data. The `-N` templates run as they are.
+- T5.6 Regression: `SFF = .false.` and the Cartesian runs equal B1/B2; ifx vs gnu.
 
 ---
 
@@ -543,3 +553,4 @@ the user's approval.
 | 3 (`Primary1D` core, computed primary) | 2026-12-26 | (this commit) | gnu, intel | `run_step3_gnu.sh`, `run_step3_intel.sh`: all gates pass on both. T3.1: pass, worst 4.4e-16 (10000 random centres). T3.2 anchor vs FWD1D on the dump's grid: (U) S1 2.0e-14, (U) S2 2.0e-14, (E) 2.5e-14 (ifx: 1.1e-14, 1.1e-14, 2.5e-14). T3.3 use (b), 3 modes, LWS: 2.0e-14 (ifx 1.1e-14); the log shows no rotation, no rescale, normalization 'none'. T3.4: coefficients 1.2e-16; surface \|E\| ratio of the modes 1.000000 at all periods. T3.5: total field = primary exactly (0.0) for the (U) and (E) halfspaces and the layered model; Z vs analytic 0.11 % max (3.98 s), 0.037 % median; layered model vs its analytic Z 0.105 %. T3.6 (info): total field with the primary's exact boundary values differs from the primary by 1.3e-3 in E, 0.99 % in Z. T3.7: file primary vs computed, `.dat` and `.esoln` identical. T3.8: the Cartesian build refuses `'compute'` with the §6.11 message; a file primary runs. `.prm` vs `.rho` routes: 1.5e-15. S1 vs S2: 1.6e-8. ifx vs gnu primaries ≤ 1.0e-14. T3.9: B1, B2 and nest cases identical to Step 2 on both toolchains (`.esoln` byte-identical; `.dat` identical but for the date stamp); gnu MPI np=4: the regression cases identical to Step 2 MPI, and the computed cylinder, 3-mode use (b) and layered cases byte-identical to serial (dump included). Step 0 unit tests 45 pass; Step 2 102/102 (gnu) and 89/89 (ifx). B3 (`sph_E2mode`, `sph_E2mode_raw`): `.esoln` byte-identical to Step 2 and `.dat` identical but for the date stamp, both cases on both toolchains | Fixed on the way: global1d's `deall_modelParam` freed an undefined pointer for stack-local parameters (intermittent crash in release builds; default initialization in `f90/GLOBAL/modelParam/modeldef.f90`, notes). Use (b) adopts the source file's mode count for SFF transmitters. T3.5 misses the 0.1 % gate by 0.01 % at the shortest period only; the cause is the surface stencil (notes), and legacy BCs give 1.06 %. Cylinder (U), informational for Step 5: SFF vs Cartesian ZXY 4.6 %, ZYX 2.1 % (legacy BCs: 4.7 %, 2.0 %) |
 | 4 (depth-averaged σ₁ᴅ) | 2026-12-26 | `2dfd329c` | gnu, intel | `run_step4.sh` (gnu, `TC=intel`): all gates pass on both. T4.1: `'average'` of the layered and halfspace models gives the file route's primary exactly (rel 0), and dE = 0. T4.2: cylinder per-layer averages vs the Python reference (true shell volumes): (U) 1.2e-14, (E) 1.3e-14, LINEAR copy 1.2e-14 (ifx: 9.6e-15, 8.9e-15, 9.6e-15); LOG10 copy 2.2e-8 with ModEM's single-precision `log(10.)`; after the `log(10.0d0)` fix (separate commit) 1.2e-14 (ifx 9.6e-15), gated like the others. T4.3: `'average'` vs `'file'` with the same profile, `.dat` identical (layered, halfspace). T4.4: ifx vs gnu primaries ≤ 1.0e-14; Step 3 suites still pass on both; B1, B2 and nest cases identical to Step 2 on both (date stamps masked); gnu MPI np=4 `'average'` cylinder byte-identical to serial (primary, `.dat`, `Primary1D.model.prm`). `'average'` with `primary_field = 'file'` stops with a message | Fixed on the way: an `.and.` that ifx did not short-circuit (`is_global_prm('')`). B3 not rerun: Step 4 touches only the internal-primary branch. Informational for Step 5: cylinder (U) with the averaged primary vs Cartesian, ZXY 6.6 % max, 0.42 % median (halfspace primary: 4.6 %, 0.27 %); the edge sites move by up to 6.5 % (notes) |
 | 4 amendment (boundary rule, report) | 2026-12-26 | (this commit) | gnu, intel | `run_step4.sh` (gnu, `TC=intel`): all gates pass on both. Default `average_rule = 'boundary'` (side median); `'volume'` kept. T4.1 with both rules. T4.2: volume rule vs the Python reference 9.8e-15 (cylinder; LOG10, LINEAR copies the same), perturbed cylinder 1.0e-14; boundary rule 0 (cylinder, (E)) and 2.2e-16 (perturbed, every side cell distinct). T4.5: boundary rule on the cylinder = halfspace primary, primary and `out.esoln` rel 0. T4.6: the report in all 13 runs; expected side error 68.4 % (boundary) and 70.4 % (volume), below 1 % for the uniform models. T4.7: report vs measured side field, 24/24 within [0.4, 1.3] (or < 5 % where < 1 % is expected). T4.4: ifx vs gnu primaries ≤ 1.0e-14. Step 3 suites pass on both; B1, B2 and nest cases identical to Step 2 on both; gnu MPI np=4 identical to serial for both rules. An unknown `average_rule` stops with a message | Cylinder vs Cartesian, ZXY: boundary rule 4.6 % max, 0.27 % median; volume rule 6.6 %, 0.42 %. The volume mean's last digit moved (1.5e-15; summation order), data ≤ 8e-6 at 1000 s (notes) |
+| 5 (per-type configuration, `spherical_mt` default) | 2026-12-26 | (this commit) | gnu, intel | `run_step5.sh` (gnu, `TC=intel`): all gates pass on both. T5.1: halfspace default vs analytic, (U), (E), (EK) and the preset in `&forward_mt` or `&forward`: 0.110 %, 0.045° (identical data for the preset ways). T5.2: (EK) cylinder vs Cartesian 1.9 % / 0.76° at all sites (1000 s, edge sites), 1.9 % at the near-1D sites. T5.3: halfspace geometry factor 1.1510 (spread 7.8e-4); per-cell transfer at the east corners within 0.9 % / 0.54°, the same sign; `'none'`/`'modem'` = iωμ₀G to 1.7e-12. T5.4: (E) = (U), rel 0. T5.5: mixed MT + TIDE, each type equals its single-type run (rel 0); TIDE on SFF (use b) next to the MT default; 10 refusals with their messages; report checks; `namelist.resolved.nl` reruns give identical data; the `-N` templates (spherical, Cartesian) run as written. T5.6: `SFF = .false.` and Cartesian runs equal B1/B2. ifx vs gnu, off-diagonal ≤ 7.5e-6. Step 3 and Step 4 suites pass on both. B1, B2 and nest cases (`&forward SFF = .false.`) byte-identical to Step 2 (gnu). gnu MPI np=4: the default cylinder and mixed MT + TIDE (use b) byte-identical to serial, resolved namelist included | Fixed on the way: ifx wraps the `-N` template (fix 9, `9c08c336`); an undefined index in a `Primary1D` message (Step 3 code, `44b816a5`); TIDE transmitters reused the previous transmitter's RHS (fix 8, `ee55c24a`). The ifx-vs-gnu data gate is the solver tolerance (1e-4), as in Steps 1–2. Informational: (EK) legacy BCs 0.86 %; (U) default 4.6 %, legacy 4.7 %. B3 not rerun: `-E` only resolves the command-line primary, checked by a T5.5 refusal and the report |

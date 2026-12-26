@@ -105,7 +105,7 @@ module Primary1D
   type(primary1d_cfg_t), public, save :: p1d_cfg
 
   public :: primary1D_available
-  public :: primary1d_configure, primary1d_banner
+  public :: primary1d_configure
   public :: primary1d_convention_name
   public :: primary1d_compute, primary1d_esoln_name, primary1d_cartesian_message
 #ifdef BUILD_SPHERICAL
@@ -143,18 +143,17 @@ contains
     else
        c%source_convention = upper(c%source_convention)
     end if
-    c%normalization     = lower(adjustl(ctrl%primary_normalization))
+    ! per transmitter type (SFFConfig.f90, sff_primary_cfg): the layered
+    ! model, the source file and the normalization
+    c%normalization     = 'auto'
     c%output            = lower(adjustl(ctrl%primary_output))
     c%esoln_output      = upper(adjustl(ctrl%esoln_output))
     c%surface_output    = ctrl%primary_surface_output
     c%qresponse_output  = ctrl%primary_qresponse_output
-    c%average_model     = (lower(adjustl(ctrl%primary_model)) == 'average')
+    c%average_model     = .false.
     c%average_rule      = lower(adjustl(ctrl%average_rule))
     c%model_file        = ''
-    if (.not. c%average_model .and. .not. is_none(ctrl%primary_model_file)) &
-         c%model_file = adjustl(ctrl%primary_model_file)
     c%source_file       = ''
-    if (.not. is_none(ctrl%external_source_file)) c%source_file = adjustl(ctrl%external_source_file)
 
     select case (trim(c%solver))
     case ('S1', 'S2')
@@ -166,12 +165,6 @@ contains
     case default
        call errStop("&primary1d: average_rule must be 'boundary' or 'volume' (got '"// &
                     trim(c%average_rule)//"')")
-    end select
-    select case (trim(c%normalization))
-    case ('auto', 'modem', 'none')
-    case default
-       call errStop("&forward: primary_normalization must be 'auto', 'modem' or 'none' (got '"// &
-                    trim(c%normalization)//"')")
     end select
     select case (trim(c%output))
     case ('off', 'modem', 'global')
@@ -225,51 +218,17 @@ contains
     end if
   end function average_rule_text
 
+
   ! ***************************************************************************
-  ! * run-time banner of the spherical build: which forward mode is in use.
-  ! * Prints nothing in the Cartesian build.
-  subroutine primary1d_banner(use_sff, primary_e_from_file, efile, bc_from_file)
-
-    logical, intent(in)       :: use_sff, primary_e_from_file, bc_from_file
-    character(*), intent(in)  :: efile
-
-    if (.not. primary1D_available()) return
-
-    write(*,'(a)') ' Spherical ModEM: forward mode'
-    if (use_sff .and. primary_e_from_file) then
-       write(*,'(a)') '   secondary field formulation (SFF) with the primary E-field read from'
-       write(*,'(a)') '   '//trim(efile)//'; it is used as given (no rotation, no rescale).'
-    else if (use_sff) then
-       write(*,'(a)') '   secondary field formulation (SFF) with an internally computed 1D primary;'
-       if (p1d_cfg%average_model) then
-          write(*,'(a)') '   layered model: '//trim(average_rule_text(p1d_cfg%average_rule))// &
-                         ' (average_rule='''//trim(p1d_cfg%average_rule)//''').'
-       else
-          write(*,'(a)') '   layered model '//trim(p1d_cfg%model_file)//'.'
-       end if
-    else if (bc_from_file) then
-       write(*,'(a)') '   boundary conditions from a file (nested or RHS); no SFF.'
-    else
-       write(*,'(a)') '   legacy quasi-1D boundary conditions (approximate). The SFF with an exact'
-       write(*,'(a)') '   1D primary is in development; an SFF run with a primary from file is'
-       write(*,'(a)') '   available now (-E, or SFF=.true. in &forward with primary_field=''file'').'
+  ! * the base name of the output files: Primary1D, or Primary1D.<tag>
+  function output_base(tag) result(base)
+    character(*), intent(in), optional :: tag
+    character(len=64)                  :: base
+    base = PRIMARY1D_OUTPUT_BASE
+    if (present(tag)) then
+       if (len_trim(tag) > 0) base = PRIMARY1D_OUTPUT_BASE//'.'//trim(tag)
     end if
-    if (use_sff .and. .not. primary_e_from_file) then
-       write(*,'(a)') '   internal primary options:'
-    else
-       write(*,'(a)') '   internal primary options (not used in this run):'
-    end if
-    write(*,'(a)') '     solver='//trim(p1d_cfg%solver)// &
-                   ', source_convention='//trim(p1d_cfg%source_convention)// &
-                   ' (-> '//trim(primary1d_convention_name(p1d_cfg))//')'// &
-                   ', normalization='//trim(p1d_cfg%normalization)
-    if (len_trim(p1d_cfg%source_file) > 0) then
-       write(*,'(a)') '     source: file '//trim(p1d_cfg%source_file)//' (use b: taken unmodified)'
-    else
-       write(*,'(a)') '     source: MT preset (use a: two l=1 modes, rotated to the model centre)'
-    end if
-
-  end subroutine primary1d_banner
+  end function output_base
 
   ! ***************************************************************************
   ! * the error for an internal-primary request in the Cartesian build
@@ -284,17 +243,21 @@ contains
 
   ! ***************************************************************************
   ! * file name of the primary_output = 'modem' dump of eAllPrimary
-  function primary1d_esoln_name(cfg) result(fname)
+  ! * (tag: the transmitter type, when more than one type has a computed
+  ! * primary, SFFConfig's sff_output_tag)
+  function primary1d_esoln_name(cfg, tag) result(fname)
     type(primary1d_cfg_t), intent(in) :: cfg
+    character(*), intent(in), optional :: tag
     character(len=200)                :: fname
-    fname = PRIMARY1D_OUTPUT_BASE//'.'//trim(lower(cfg%solver))//'.'// &
+    fname = trim(output_base(tag))//'.'//trim(lower(cfg%solver))//'.'// &
             trim(primary1d_convention_name(cfg))//'.esoln'
   end function primary1d_esoln_name
 
 #ifndef BUILD_SPHERICAL
   ! ***************************************************************************
   ! * Cartesian build: the internal primary is not available (design 6.11)
-  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose, model3d)
+  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose, &
+                               model3d, tx_type, tag)
     type(primary1d_cfg_t), intent(in)      :: cfg
     type(grid_t), target, intent(in)       :: grid
     type(airLayers_t), intent(in)          :: airLayers
@@ -303,6 +266,7 @@ contains
     type(solnVectorMTX_t), intent(inout)   :: eAllPrimary
     logical, intent(in)                    :: verbose
     type(modelParam_t), intent(in), optional :: model3d
+    character(*), intent(in), optional     :: tx_type, tag
     call errStop(trim(primary1d_cartesian_message()))
   end subroutine primary1d_compute
 #endif
@@ -1423,7 +1387,15 @@ contains
   ! * 'global' ask for (through primary1d_run_fwd1d, on the same model, source
   ! * and grid); primary_output = 'modem' (the eAllPrimary dump) is written by
   ! * the caller (primary1d_esoln_name).
-  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose, model3d)
+  ! * tx_type: only the transmitters of this type get a primary (SFFConfig.f90
+  ! * computes one per type, each with its own cfg); eAllPrimary is created if
+  ! * it is not yet, and the entries of other transmitters are left as they
+  ! * are (a zero field of their own mode count if they have none). Without
+  ! * tx_type, every transmitter. The MT preset (use a) is a plane-wave source:
+  ! * it refuses a transmitter that is not MT or SFF.
+  ! * tag: in the names of the files written here (Primary1D.<tag>.*).
+  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose, &
+                               model3d, tx_type, tag)
 
     type(primary1d_cfg_t), intent(in)      :: cfg
     type(grid_t), target, intent(in)       :: grid
@@ -1433,6 +1405,7 @@ contains
     type(solnVectorMTX_t), intent(inout)   :: eAllPrimary
     logical, intent(in)                    :: verbose
     type(modelParam_t), intent(in), optional :: model3d
+    character(*), intent(in), optional     :: tx_type, tag
 
     type(grid_t), target                   :: ggrid, ggrid_out
     type(conf1d_t)                         :: earth
@@ -1454,12 +1427,30 @@ contains
     character(len=300)                     :: msg
     character(len=300)                     :: what
     character(len=80)                      :: how
+    logical, allocatable                   :: inc(:)
+    character(len=64)                      :: base
 
     if (.not. primary1D_available()) call errStop(trim(primary1d_cartesian_message()))
     if (.not. associated(txDict)) call errStop('Primary1D: no transmitters (read the data file first)')
     nTx = size(txDict)
     solver = cfg%solver
     use_b = len_trim(cfg%source_file) > 0
+    base = output_base(tag)
+    ! the transmitters that get a primary
+    allocate(inc(nTx), STAT=istat)
+    do iTx = 1,nTx
+       inc(iTx) = .true.
+       if (present(tx_type)) inc(iTx) = (trim(txDict(iTx)%tx_type) == trim(tx_type))
+       if (inc(iTx) .and. (.not. use_b)) then
+          if (trim(txDict(iTx)%tx_type) /= 'MT' .and. trim(txDict(iTx)%tx_type) /= 'SFF') then
+             write(msg,'(a,i0,a)') 'Primary1D: transmitter ',iTx,' is '//trim(txDict(iTx)%tx_type)// &
+                  ': the MT preset (no external_source_file) is a plane-wave source for MT transmitters.'// &
+                  ' Give an external_source_file (use b)'
+             call errStop(trim(msg))
+          end if
+       end if
+    end do
+    if (count(inc) == 0) call errStop('Primary1D: no transmitters to compute the primary for')
     conv_name = primary1d_convention_name(cfg)
     if (.not. use_b) then
        select case (trim(conv_name))
@@ -1482,6 +1473,7 @@ contains
     if (.not. use_b) then
        lmax = 1; ncoeff = 4; nmodes = 2
        do iTx = 1,nTx
+          if (.not. inc(iTx)) cycle
           if (txDict(iTx)%nPol /= 2) then
              write(msg,'(a,i0,a,i0,a)') 'Primary1D: the MT preset has 2 modes, but transmitter ',iTx, &
                   ' has ',txDict(iTx)%nPol,' polarizations; give an external_source_file (use b)'
@@ -1519,6 +1511,8 @@ contains
        end do
        allocate(coeffAll(ncoeff, nmodes, nTx), STAT=istat)
        do iTx = 1,nTx
+          Tsolve(iTx) = txDict(iTx)%period
+          if (.not. inc(iTx)) cycle
           found = .false.
           do iper = 1,nper_file
              ib = (iper-1)*nmodes + 1
@@ -1579,15 +1573,22 @@ contains
           what = 'the file '//trim(model_file)
           how  = 'primary_model=''file'''
        end if
-       call primary1d_boundary_report(grid, model3d, earth, Tsolve, trim(what), trim(how))
+       call primary1d_boundary_report(grid, model3d, earth, pack(Tsolve, inc), trim(what), trim(how))
     end if
 
     ! ---- solve and fill
     call create_cvector(ggrid, e1d, EDGE)
     call create_cvector(ggrid, h1d, FACE)
     allocate(c(ncoeff), STAT=istat)
-    call create_solnVectorMTX(nTx, eAllPrimary)
+    if (.not. eAllPrimary%allocated) call create_solnVectorMTX(nTx, eAllPrimary)
     do iTx = 1,nTx
+       if (.not. inc(iTx)) then
+          ! another type's transmitter: keep its primary if it has one, else a
+          ! zero field of its own mode count keeps eAllPrimary whole
+          if (.not. eAllPrimary%solns(iTx)%allocated) &
+             call create_solnVector(grid, iTx, eAllPrimary%solns(iTx), nPol=txDict(iTx)%nPol)
+          cycle
+       end if
        call create_solnVector(grid, iTx, eAllPrimary%solns(iTx), nPol=nmodes)
        do imode = 1,nmodes
           c = coeffAll(:,imode,iTx)
@@ -1632,7 +1633,7 @@ contains
     diag = verbose .and. (cfg%surface_output .or. cfg%qresponse_output .or. trim(cfg%output) /= 'off')
     if (diag) then
        if (.not. use_b) then
-          call primary1d_write_source_prm(PRIMARY1D_OUTPUT_BASE//'.source.prm', Tsolve, coeffAll, &
+          call primary1d_write_source_prm(trim(base)//'.source.prm', Tsolve, coeffAll, &
                ' Primary1D: the rotated MT preset is written to')
        end if
        ! the layered model as a global1d .prm, unless it was given as one (the
@@ -1643,7 +1644,7 @@ contains
           if (is_global_prm(model_file)) layered_for_diag = model_file
        end if
        if (len_trim(layered_for_diag) == 0) then
-          layered_for_diag = PRIMARY1D_OUTPUT_BASE//'.model.prm'
+          layered_for_diag = trim(base)//'.model.prm'
           call write_layered_prm(layered_for_diag, depths_km, logrho)
           write(*,'(a)') ' Primary1D: the layered model is written to '//trim(layered_for_diag)
        end if
@@ -1653,10 +1654,10 @@ contains
           dcfg%fake_center = .false.
           call copy_grid(ggrid_out, ggrid)
           if (use_b) then
-             call primary1d_run_fwd1d(dcfg, layered_for_diag, cfg%source_file, ggrid_out, PRIMARY1D_OUTPUT_BASE)
+             call primary1d_run_fwd1d(dcfg, layered_for_diag, cfg%source_file, ggrid_out, trim(base))
           else
-             call primary1d_run_fwd1d(dcfg, layered_for_diag, PRIMARY1D_OUTPUT_BASE//'.source.prm', &
-                                      ggrid_out, PRIMARY1D_OUTPUT_BASE)
+             call primary1d_run_fwd1d(dcfg, layered_for_diag, trim(base)//'.source.prm', &
+                                      ggrid_out, trim(base))
           end if
           call deall_grid(ggrid_out)
        end if
@@ -1665,7 +1666,7 @@ contains
     ! the S1 solver caches its Legendre values for one grid
     call legendre_deallocate_at_nodes()
     call legendre_deallocate_at_edges()
-    deallocate(coeffAll, Tsolve, depths_km, logrho, STAT=istat)
+    deallocate(coeffAll, Tsolve, depths_km, logrho, inc, STAT=istat)
     deallocate(earth%layer, earth%sigma, STAT=istat)
     call deall_grid(ggrid)
 

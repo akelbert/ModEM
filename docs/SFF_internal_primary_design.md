@@ -28,6 +28,13 @@ This revision changes the staging of the original design. The "long-term" goal (
 
 ### 0.2 Activation logic
 
+> **Amended 2026-12-26 (Step 5, notes):** the configuration is per transmitter type, in
+> `&forward` (every type) or `&forward_mt`, `&forward_tide`, ... (one type each). The default
+> below is `preset = 'spherical_mt'`, given to MT only, in spherical `-F` runs without file
+> boundary conditions. Nothing is assumed for other types, and every run reports the resolved
+> configuration and writes `namelist.resolved.nl`. Where this section and the notes differ,
+> the notes hold.
+
 - `SFF` becomes effectively tri-state. If the user does not set it, it defaults to
   `gridCoords == SPHERICAL`. An explicit `SFF = .false.` restores today's spherical MT
   path (quasi-1D boundary conditions from `boundary_wsS`), unchanged. Implementation:
