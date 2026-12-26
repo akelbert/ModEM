@@ -20,9 +20,14 @@
 !   ESOLN_OUTPUT          esoln_output (&forward)  'ALL' | 'PER_PERIOD' | 'PER_PERIOD_MODE'
 !   OUTPUT_SURFACE        primary_surface_output
 !   OUTPUT_QRESPONSE      primary_qresponse_output
-!   fake pole (args 5,6)  primary_fake_center, primary_fake_center_latlon
+!   fake pole (args 5,6)  none: cfg%fake_center, test-only (see below)
 !   layered model (arg 1) primary_model_file (&forward)
 !   source file (arg 2)   external_source_file (&forward); empty = MT preset
+!
+! FWD1D's fake pole (a translation of the grid, not a rotation) is not a
+! namelist key: ModEM never moves the grid or the data. It is kept as
+! cfg%fake_center only so that the FWD1D-equivalent driver can be compared
+! with FWD1D (testing/SFF/unit). Use (a) rotates the source instead.
 !
 ! The module is compiled in both builds. Only the spherical build
 ! (BUILD_SPHERICAL) has the solvers; there primary1D_available() is true.
@@ -65,7 +70,7 @@ module Primary1D
      character(len=20)  :: esoln_output      = 'ALL'
      logical            :: surface_output    = .false.
      logical            :: qresponse_output  = .false.
-     logical            :: fake_center       = .false.
+     logical            :: fake_center       = .false.  ! test-only (FWD1D parity); no namelist key
      real(kind=prec)    :: fake_center_lat   = 0.0d0
      real(kind=prec)    :: fake_center_lon   = 0.0d0
      character(len=256) :: model_file        = ''   ! layered 1D model (.prm); empty = 'average'
@@ -112,9 +117,6 @@ contains
     c%esoln_output      = upper(adjustl(ctrl%esoln_output))
     c%surface_output    = ctrl%primary_surface_output
     c%qresponse_output  = ctrl%primary_qresponse_output
-    c%fake_center       = ctrl%primary_fake_center
-    c%fake_center_lat   = ctrl%primary_fake_center_latlon(1)
-    c%fake_center_lon   = ctrl%primary_fake_center_latlon(2)
     c%model_file        = ''
     if (.not. is_none(ctrl%primary_model_file)) c%model_file = adjustl(ctrl%primary_model_file)
     c%source_file       = ''
@@ -151,12 +153,6 @@ contains
                     "'SUNEGBERT2012', 'EGBERTKELBERT2012', 'EGBERTKELBERT2012_MODEM' or 'LWS' (got '"// &
                     trim(c%source_convention)//"')")
     end select
-    if (c%fake_center) then
-       if (abs(c%fake_center_lat) >= 90.0d0) then
-          call errStop('&primary1d: primary_fake_center_latlon latitude must be in (-90,90)')
-       end if
-    end if
-
     p1d_cfg = c
     if (present(cfg)) cfg = c
 
@@ -256,7 +252,8 @@ contains
   ! * parameters and arguments taken from cfg, on a grid in the global layout
   ! * (read_grid, or setup_global_grid of a ModEM grid). Writes the same files
   ! * with the same names as FWD1D. Used to test this module against FWD1D.
-  ! * The grid is changed in place if cfg%fake_center is set (as in FWD1D).
+  ! * The grid is changed in place if cfg%fake_center is set (as in FWD1D;
+  ! * test-only, see the module header).
   subroutine primary1d_run_fwd1d(cfg, layered_model_file, source_model_file, grid, fields_output_file)
 
     type(primary1d_cfg_t), intent(in)  :: cfg
@@ -629,14 +626,18 @@ contains
 
   ! ***************************************************************************
   ! * FWD1D's "fake pole" recentering: an additive shift of every theta and
-  ! * phi node, so that the grid centre lands on (lat,lon). Not a rotation; a
-  ! * diagnostic only (the design refuses it for SFF solves).
+  ! * phi node, so that the grid centre lands on (lat,lon). Not a rotation.
+  ! * Test-only: reached from primary1d_run_fwd1d with cfg%fake_center, which
+  ! * no namelist key sets (design section 0.5).
   subroutine recenter_grid_fake_pole(grid_arg, center_lat_deg, center_lon_deg)
     type(grid_t), intent(inout) :: grid_arg
     real(8), intent(in)         :: center_lat_deg, center_lon_deg
     real(8) :: theta_c_old, phi_c_old, theta_c_new, phi_c_new, dtheta, dphi
     integer :: ii
 
+    if (abs(center_lat_deg) >= 90.0d0) then
+       call errStop('recenter_grid_fake_pole: centre latitude must be in (-90,90)')
+    end if
     theta_c_old = (minval(grid_arg%th(1:grid_arg%ny+1)) + maxval(grid_arg%th(1:grid_arg%ny+1))) / 2.0d0
     phi_c_old   = (minval(grid_arg%ph(1:grid_arg%nx+1)) + maxval(grid_arg%ph(1:grid_arg%nx+1))) / 2.0d0
     theta_c_new = (90.0d0 - center_lat_deg) * D2R

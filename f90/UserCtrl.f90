@@ -115,9 +115,6 @@ module UserCtrl
 	! Specify the magnitude for random perturbations
 	real(8)             :: delta
 
-    real(8), dimension(2) :: fake_center_latlon
-    real(8), dimension(2) :: primary_fake_center_latlon  ! diagnostic only, &primary1d
-
 	! Specify the Covariance Type used in 3D
 	integer             :: CovType
 
@@ -131,12 +128,9 @@ module UserCtrl
     ! only used when ModEM is built with spherical
     logical             :: SFF
 
-    ! Spherical MT settings 
-    logical             :: fake_grid
-    logical             :: fake_data_orientation
+    ! Internal 1D primary output switches (&primary1d)
     logical             :: primary_surface_output
     logical             :: primary_qresponse_output
-    logical             :: primary_fake_center
   end type userdef_control
 
   ! Increment these when adding a new field to userdef_control
@@ -144,8 +138,8 @@ module UserCtrl
   ! package.
   integer, parameter :: USER_CTRL_N_STRINGS = 41
   integer, parameter :: USER_CTRL_N_INTEGERS = 2
-  integer, parameter :: USER_CTRL_N_FLOAT_DOUBLES =  7
-  integer, parameter :: USER_CTRL_N_LOGICALS = 7
+  integer, parameter :: USER_CTRL_N_FLOAT_DOUBLES =  3
+  integer, parameter :: USER_CTRL_N_LOGICALS = 4
 
 Contains
 
@@ -213,17 +207,12 @@ Contains
 	  ctrl%prefix = 'n'
 	  ctrl%storeSolnsInFile = .false.
     ctrl%SFF = .false.
-    ctrl%fake_grid = .false.
-    ctrl%fake_center_latlon = (/0.0d0, 90.0d0/)
-    ctrl%fake_data_orientation = .true.
     ctrl%primary_solver = 'S1'
     ctrl%source_convention = 'auto'
     ctrl%primary_normalization = 'auto'
     ctrl%primary_output = 'off'
     ctrl%primary_surface_output = .false.
     ctrl%primary_qresponse_output = .false.
-    ctrl%primary_fake_center = .false.
-    ctrl%primary_fake_center_latlon = (/0.0d0, 0.0d0/)
 
     ! Using process ID in MPI output file name has the advantage that
     ! the user may run several instances of the program in one directory
@@ -1027,7 +1016,6 @@ Contains
 
      call gen_nml_section_forward(nl_fid)
 #ifdef BUILD_SPHERICAL
-     call gen_nml_section_spherical_mt(nl_fid)
      call gen_nml_section_primary1d(nl_fid)
 #endif
 
@@ -1080,10 +1068,7 @@ Contains
      call process_nml_section_primary1d(ctrl, nl_fid)
      rewind(nl_fid)
 
-#ifdef BUILD_SPHERICAL
-     call process_nml_section_spherical_mt(ctrl, nl_fid)
-     rewind(nl_fid) 
-#endif
+     call warn_nml_section_spherical_mt(nl_fid)
 
      close(nl_fid)
 
@@ -1371,61 +1356,50 @@ Contains
 
   end subroutine gen_nml_section_io
 
-  subroutine process_nml_section_spherical_mt(ctrl, nl_fid)
+  ! The &spherical_mt section (fake_grid, fake_center_latlon,
+  ! fake_data_orientation) has been removed: its keys were never used, and
+  ! ModEM does not rotate or recentre the grid or the data. For the SFF, the
+  ! 1D primary source is rotated to the model instead (Primary1D). A namelist
+  ! that still has the section is accepted; the section is ignored, with a
+  ! warning.
+  subroutine warn_nml_section_spherical_mt(nl_fid)
 
      implicit none
 
-     type (userdef_control), intent(inout) :: ctrl
      integer, intent(in) :: nl_fid
 
      integer :: iostat
-     character (len=256) :: iomsg
+     character (len=256) :: line
 
-     ! Namelist - &spherical_mt - section
-     logical :: fake_grid
-     real(kind=prec), dimension(2) :: fake_center_latlon
-     logical :: fake_data_orientation
-
-     namelist /spherical_mt/ fake_grid, fake_center_latlon, fake_data_orientation
-
-     fake_grid = ctrl % fake_grid
-     fake_center_latlon = ctrl % fake_center_latlon
-     fake_data_orientation = ctrl % fake_data_orientation
-                             
-     read(nl_fid, nml=spherical_mt, iostat=iostat, iomsg=iomsg) 
-     if (iostat /= 0) then
-        ! Returns true if we have read to the EOF. Meaning that the section was not present (iostat == -1)
-        if (IS_IOSTAT_END(iostat)) then 
-             write(0,*) "Optional namelist section '&spherical_mt' was not present in ", trim(MODEM_NAMELIST), " skipping..."
-             return
+     do
+        read(nl_fid, '(a)', iostat=iostat) line
+        if (iostat /= 0) return
+        line = adjustl(line)
+        if (len_trim(line) >= 13) then
+           if (lowercase_ascii(line(1:13)) == '&spherical_mt') then
+              write(0,*) "WARNING: namelist section '&spherical_mt' in ", trim(MODEM_NAMELIST), &
+                         " is no longer supported and is ignored. ModEM does not rotate the grid", &
+                         " or the data (fake_grid, fake_center_latlon, fake_data_orientation)."
+              return
+           end if
         end if
+     end do
 
-        ! Any other error means we have an error with the namelist
-        ! that should be reported to the user
-        write(0,*) "ERROR: Processing namelist section '&spherical_mt': ", trim(iomsg)
-        call ModEM_abort()
-     end if
+  end subroutine warn_nml_section_spherical_mt
 
-     write(0,*) "Optional namelist section '&spherical_mt' was read!"
-     ctrl % fake_grid = fake_grid
-     ctrl % fake_center_latlon = fake_center_latlon
-     ctrl % fake_data_orientation = fake_data_orientation
+  pure function lowercase_ascii(str) result(low)
 
-  end subroutine process_nml_section_spherical_mt
+     character(*), intent(in) :: str
+     character(len(str))      :: low
+     integer                  :: k, ic
 
-  subroutine gen_nml_section_spherical_mt(nl_fid)
+     low = str
+     do k = 1, len(str)
+        ic = iachar(str(k:k))
+        if (ic >= iachar('A') .and. ic <= iachar('Z')) low(k:k) = achar(ic + 32)
+     end do
 
-      implicit none
-
-      integer :: nl_fid
-
-      write(nl_fid, *) '&spherical_mt'
-      write(nl_fid, *) '    fake_grid = .false.'
-      write(nl_fid, *) '    fake_center_latlon = 0.0d0, 90.0d0'
-      write(nl_fid, *) '    fake_data_orientation = .true.'
-      write(nl_fid, *) '/'
-
-  end subroutine gen_nml_section_spherical_mt
+  end function lowercase_ascii
 
 
 
@@ -1446,20 +1420,16 @@ Contains
      character (len=256) :: iomsg
 
      character(len=80) :: primary_solver, source_convention, primary_output
-     logical :: primary_surface_output, primary_qresponse_output, primary_fake_center
-     real(kind=prec), dimension(2) :: primary_fake_center_latlon
+     logical :: primary_surface_output, primary_qresponse_output
 
      namelist /primary1d/ primary_solver, source_convention, primary_output, &
-                          primary_surface_output, primary_qresponse_output, &
-                          primary_fake_center, primary_fake_center_latlon
+                          primary_surface_output, primary_qresponse_output
 
      primary_solver = ctrl % primary_solver
      source_convention = ctrl % source_convention
      primary_output = ctrl % primary_output
      primary_surface_output = ctrl % primary_surface_output
      primary_qresponse_output = ctrl % primary_qresponse_output
-     primary_fake_center = ctrl % primary_fake_center
-     primary_fake_center_latlon = ctrl % primary_fake_center_latlon
 
      read(nl_fid, nml=primary1d, iostat=iostat, iomsg=iomsg)
      if (iostat /= 0) then
@@ -1478,8 +1448,6 @@ Contains
      ctrl % primary_output = primary_output
      ctrl % primary_surface_output = primary_surface_output
      ctrl % primary_qresponse_output = primary_qresponse_output
-     ctrl % primary_fake_center = primary_fake_center
-     ctrl % primary_fake_center_latlon = primary_fake_center_latlon
 
   end subroutine process_nml_section_primary1d
 
@@ -1496,8 +1464,6 @@ Contains
       write(nl_fid, *) '    primary_output = "off"         ! write the computed primary: "off" | "modem" | "global"'
       write(nl_fid, *) '    primary_surface_output = .false.    ! also write surface fields at cell centres'
       write(nl_fid, *) '    primary_qresponse_output = .false.  ! also write Q- and C-responses of the 1D model'
-      write(nl_fid, *) '    primary_fake_center = .false.  ! diagnostic only: evaluate as if centred elsewhere'
-      write(nl_fid, *) '    primary_fake_center_latlon = 0.0d0, 0.0d0'
       write(nl_fid, *) '/'
 
   end subroutine gen_nml_section_primary1d

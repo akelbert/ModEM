@@ -339,7 +339,7 @@ In FWD1D these are compile-time parameters and command-line arguments. In ModEM 
 | layered model file (argument 1) | `primary_model_file`, or `'average'` | `'average'` | `'average'` |
 | source file (argument 2) | `external_source_file` (`&forward`, an existing unused key; Step 2 decision); empty, `n` or `none` means the preset MT source | preset | **required** |
 | grid file (argument 3) | not a `Primary1D` input: the grid is always the ModEM model's, via `setup_global_grid`. `read_grid` stays available in `griddef` for the global branch and tests (D-B). | — | — |
-| fake-pole centre (arguments 5 and 6) | `primary_fake_center` (diagnostic only; refused for SFF solves, design §0.5) | off | off |
+| fake-pole centre (arguments 5 and 6) | none: no namelist key. `primary1d_cfg_t%fake_center` is set only by the unit tests, for FWD1D parity (T2.3). The grid and the data are never moved (design §0.5) | off | off |
 
 ### 4.3 Spherical modes and the relaxed guard (decision 4)
 - CMake: `BUILD_SPHERICAL` no longer requires `FORCE_SPHERICAL`. It prints a `STATUS` explanation

@@ -225,6 +225,18 @@ rely on. They are committed so that people and Claude read the same notes.
 - **`Primary1D` vs standalone FWD1D is not bitwise** (normwise ≤ 2e-14 on the `.esoln`, 1.7e-13 on
   the 6-digit ASCII files). The cause is compile flags: ModEM builds with `-O3`, FWD1D with
   global1d's `-O2`. The ASCII surface and Q-response files come out identical.
+- **No "fake grid" options (2026-12-25, after Step 2, at the user's request):** nothing a user sets
+  suggests that the grid is rotated or moved.
+  - `&spherical_mt` (`fake_grid`, `fake_center_latlon`, `fake_data_orientation`, from commit
+    `480538dc`) was read and sent over MPI but never used. Removed, with its `userdef_control`
+    fields and its section in `docs/source/modem_namelist.rst`. A namelist that still has it (every
+    generated namelist did) is accepted, and the section is ignored with a warning.
+  - `primary_fake_center[_latlon]` (Step 2) is gone from `&primary1d`. FWD1D's fake pole survives
+    only as `primary1d_cfg_t%fake_center`, which the unit tests set for FWD1D parity (T2.3,
+    `s1_fake`).
+  - `userdef_control` counts are now `N_FLOAT_DOUBLES = 3` and `N_LOGICALS = 4`.
+  - The "rotate to fake pole" comments in `f90/GLOBAL/FWD/field1d*.f90` are global1d's own and stay,
+    to keep the two copies in step.
 - **B3 runtimes (USA 0.25°, `-E`, 3 periods, serial):** gnu about 3000–3200 s per case, Intel about
   3600 s. Steps 0 and 2 leave B3 byte-identical on both toolchains.
 - **The banner's options lines** describe the internal primary only. In `-E`, nested or legacy runs

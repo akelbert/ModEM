@@ -48,15 +48,7 @@ Each namelist section is optional and can be omitted completely if desired.
          primary_field = 'file'
          primary_field_file = 'none'
          esoln_output = 'none'
-     /
-     &spherical_mt
-         ! This section is only generated and processed if
-         ! ModEM is built with spherical coordinates
-         fake_grid = .false.
-         fake_center_latlon = 0.0d0, 90.0d0
-         fake_data_orientation = .true.
          external_source_file = 'none'
-
      /
 
 
@@ -164,29 +156,13 @@ io Section
     | jacobian_output_format | 'binary', 'ASCII'           | 'binary'  | Output file format for the Jacobian                |
     +------------------------+-----------------------------+-----------+----------------------------------------------------+
 
-sphereical_mt Section
-~~~~~~~~~~~~~~~~~~~~~~
+Removed: spherical_mt Section
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. note::
-
-   The ``&spherical_mt`` is only generated and processed if ModEM is built with
-   spherical coordinates. See :ref:`building_modem_spherical` for more
-   information on building ModEM in spherical coordinates.
-
-
-.. table :: &spherical_mt namelist options 
-    :widths: 15 15 7 30
-
-    +------------------------+-----------------------------+---------------+---------------------------------------------+
-    | Name                   | Values                      | Default       | Description                                 |
-    +========================+=============================+===============+=============================================+
-    | fake_grid              | .true., .false.             | .false.       | .false.: Do not apply grid rotation to      |
-    |                        |                             |               | equator                                     |
-    +------------------------+-----------------------------+---------------+---------------------------------------------+
-    | fake_center_latlon     | lat, lon                    | 0.0d0, 90.0d0 | Fake grid center if fake_grid is .true.     |
-    +------------------------+-----------------------------+---------------+---------------------------------------------+
-    | fake_data_orientation  | .true., .false.             | .true.        | Orient the data to geographic using         |
-    |                        |                             |               | fake_center_latlon                          |
-    +------------------------+-----------------------------+---------------+---------------------------------------------+
-
-
+The ``&spherical_mt`` section (``fake_grid``, ``fake_center_latlon``,
+``fake_data_orientation``) has been removed. Its options were never used:
+ModEM does not rotate or recentre the model grid, and does not reorient the
+data. For the secondary field formulation in spherical coordinates, the
+source of the 1D primary field is rotated to the model region instead. A
+namelist file that still contains ``&spherical_mt`` is accepted; the section
+is ignored, with a warning.
