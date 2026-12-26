@@ -93,15 +93,13 @@ gate cmpf 0 avg_lay/$DUMP file_lay/$DUMP avg_hs/$DUMP file_hs/$DUMP \
             avg_lay/out.esoln avg_lay/$DUMP avg_hs/out.esoln avg_hs/$DUMP
 echo "##### T4.2 the cylinder's depth averages vs the Python reference"
 gate "$PY" "$HERE/average_ref.py" "$CYL"             avg_cyl_U/Primary1D.model.prm
-# (LOG10: ModEM converts with the single-precision constant log(10.) in setType_modelParam,
-#  rel 1.4e-8, so |d log10 rho| ~ 1.4e-8 |log10 rho|; see the notes)
-gate "$PY" "$HERE/average_ref.py" cyl_U_LOG10.rho    avg_cyl_U_LOG10/Primary1D.model.prm 5e-8
+gate "$PY" "$HERE/average_ref.py" cyl_U_LOG10.rho    avg_cyl_U_LOG10/Primary1D.model.prm
 gate "$PY" "$HERE/average_ref.py" cyl_U_LINEAR.rho   avg_cyl_U_LINEAR/Primary1D.model.prm
 gate "$PY" "$HERE/average_ref.py" "$CYL_E"           avg_cyl_E/Primary1D.model.prm
 echo "##### T4.3 average vs file with the same profile: identical data"
 gate "$PY" "$T/compare_dat.py" avg_lay/out.dat file_lay/out.dat --identical
 gate "$PY" "$T/compare_dat.py" avg_hs/out.dat  file_hs/out.dat  --identical
-echo "##### the cylinder's paramType (informational: LINEAR is exact; LOG10 carries ModEM's single-precision log(10.))"
+echo "##### the cylinder's paramType (informational: all three agree to rounding)"
 cmpf --values 1 avg_cyl_U_LOG10/$DUMP avg_cyl_U/$DUMP avg_cyl_U_LINEAR/$DUMP avg_cyl_U/$DUMP | sed 's/^PASS/INFO/'
 echo "##### cylinder (U) with the averaged primary vs the halfspace primary (Step 3 run) and vs Cartesian (informational)"
 [ -f "$B/step3/cyl_U/out.dat" ] && "$PY" "$T/compare_dat.py" avg_cyl_U/out.dat "$B/step3/cyl_U/out.dat" \

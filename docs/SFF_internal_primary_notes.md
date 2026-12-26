@@ -191,8 +191,10 @@ rely on. They are committed so that people and Claude read the same notes.
 - **ModEM's LOG10 conversions are single precision.** `setType_modelParam` (`ModelSpace.f90`)
   converts between LOG10 and LOGE/LINEAR with `log(10.)`, a default-real constant (relative
   error 1.4e-8). A LOG10 model is therefore off by about 1.4e-8·|log10 ρ| in its log
-  conductivity. T4.2 sees 2.2e-8 for the LOG10 copy of the cylinder (LOGE and LINEAR: 1.2e-14).
-  Not changed (2026-12-26): a fix would change the results of every LOG10 model.
+  conductivity. T4.2 saw 2.2e-8 for the LOG10 copy of the cylinder (LOGE and LINEAR: 1.2e-14).
+  Fixed 2026-12-26 (user decision, separate commit): `log(10.0d0)`. LOG10 models change by
+  about 1e-8 in log conductivity; LOGE and LINEAR models are unaffected. Listed in
+  `docs/upstream_bug_fixes.md`.
 - **The averaged primary moves the cylinder's edge sites by up to 6.5 %** (1000 s; ZXY at the
   sites `021-061`, `041-061`) against the halfspace primary. The averaged σ₁ᴅ makes σ − σ₁ᴅ nonzero across
   the whole of every layer the quarter-space reaches, up to the boundaries, where the secondary
