@@ -26,6 +26,8 @@ To carry a fix over:
 | 2 | The nested-BC path crashes: `bAll` is never allocated | `c0af2ec6` | pure | present |
 | 3 | ifx rejects `modelParam_IO_Binary.f90` (error #6645) | `6bfb0b8e` | mixed | present |
 | 4 | LOG10 conversions use a single-precision `log(10.)` | `41a680a7` | pure | present |
+| 6 | The `-N` namelist template does not run: `&settings` gets `CovType`, which the reader rejects | (this commit) | pure | `develop` only |
+| 7 | The `&io` reader reports "section '&forward' was read" | (this commit) | pure | `develop` only |
 
 ### 1. The grid as read from a model file has no origin
 
@@ -86,6 +88,28 @@ To carry a fix over:
   independent double-precision reference to 1.2e-14 (ifx 9.6e-15), the same as the LOGE and
   LINEAR copies; before the fix, 2.2e-8. All regression cases (LOGE models) are
   byte-identical, on gfortran and ifx.
+
+### 6. The `-N` namelist template does not run
+
+- **File:** `f90/UserCtrl.f90` (`gen_nml_section_settings`, `process_nml_section_settings`).
+- **Bug:** the reader's `&settings` namelist has `output_level, covariance_type`; the writer
+  (`-N`) still writes `CovType = 1`. Reading the generated `namelist.modem.nl` stops with
+  "Cannot match namelist object name covtype", so the template cannot be used as written.
+  The reader also tests `covariance_type` without initializing it when the key is absent.
+- **Who is affected:** anyone who runs with the file that `-N` writes (on `develop`; `main`
+  reads `CovType` and is consistent).
+- **Fix:** the writer writes `covariance_type = 'AR'`; the reader initializes
+  `covariance_type = 'AR'` before the read.
+- **Checks:** the spherical `-N` template, run unchanged on the cylinder, reads every section
+  and gives data identical to a run without a namelist; regression cases
+  unchanged.
+
+### 7. The `&io` reader reports the wrong section
+
+- **File:** `f90/UserCtrl.f90` (`process_nml_section_io`).
+- **Bug:** after reading `&io` it prints "Optional namelist section '&forward' was read!".
+- **Fix:** the message says `&io`.
+- **Checks:** none needed beyond the log text.
 
 ## ModEM-global1d (`upstream/global1d`) and ModEM-global
 
