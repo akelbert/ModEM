@@ -26,8 +26,9 @@ To carry a fix over:
 | 2 | The nested-BC path crashes: `bAll` is never allocated | `c0af2ec6` | pure | present |
 | 3 | ifx rejects `modelParam_IO_Binary.f90` (error #6645) | `6bfb0b8e` | mixed | present |
 | 4 | LOG10 conversions use a single-precision `log(10.)` | `41a680a7` | pure | present |
-| 6 | The `-N` namelist template does not run: `&settings` gets `CovType`, which the reader rejects | (this commit) | pure | `develop` only |
-| 7 | The `&io` reader reports "section '&forward' was read" | (this commit) | pure | `develop` only |
+| 6 | The `-N` namelist template does not run: `&settings` gets `CovType`, which the reader rejects | `5e96df46` | pure | `develop` only |
+| 7 | The `&io` reader reports "section '&forward' was read" | `5e96df46` | pure | `develop` only |
+| 8 | With mixed transmitter types, a transmitter reuses the previous one's RHS (`b0`) | (this commit) | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 
@@ -110,6 +111,26 @@ To carry a fix over:
 - **Bug:** after reading `&io` it prints "Optional namelist section '&forward' was read!".
 - **Fix:** the message says `&io`.
 - **Checks:** none needed beyond the log text.
+
+### 8. With mixed transmitter types, a transmitter reuses the previous one's RHS
+
+- **File:** `f90/3D_MT/ForwardSolver.f90` (`fwdSetup`).
+- **Bug:** `b0` is a saved module variable (`SensComp.f90`, `Main_MPI.f90`), and `fwdSetup`
+  builds it only `if (.not. b0%allocated)`, i.e. once, for the first transmitter. Every later
+  transmitter keeps the first one's layout (whether a source and a BC are carried, the number
+  of polarizations) and whatever values the previous transmitter left. MT, CSEM and SFF
+  overwrite what they use, but a TIDE transmitter without a `<id>.source` file sets neither
+  its source nor its BC, so it solves with the previous transmitter's BC or source.
+- **Who is affected:** data files with more than one transmitter type (e.g. MT and TIDE).
+  Single-type runs are not.
+- **Fix:** rebuild `b0` when the transmitter changes (`b0%tx /= iTx`). Within one
+  transmitter (the MPI workers' modes) nothing changes.
+- **Effect:** a TIDE transmitter without a source file now has a zero source and zero BC
+  (zero field), whatever comes before it. Results for single-type data are unchanged.
+- **Checks:** on MT + TIDE data (the cylinder, legacy BCs), the TIDE field was nonzero and
+  depended on the preceding transmitter (130 % between two runs that differ only in the MT
+  mechanism); with the fix it is zero in both, and the MT data equal an MT-only run. B1, B2
+  and the nested cases are byte-identical; gfortran and ifx.
 
 ## ModEM-global1d (`upstream/global1d`) and ModEM-global
 
