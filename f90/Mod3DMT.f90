@@ -157,8 +157,9 @@ program Mod3DMT
     ! primary E-field (eAllPrimary). Under MPI every rank reads the files, or
     ! computes the internal primary, itself (there is no master->worker
     ! broadcast of the primary; worker-local computation is Step 7).
-    ! The depth-averaged model aborts in initGlobalData before reaching here,
-    ! but is guarded here too so that activating it later is a localized change.
+    ! A file primary needs a file 1D model (initGlobalData refuses 'average'
+    ! with primary_field='file'); the internal primary also averages the 3D
+    ! model (sigma0: the -F model, or the -I prior) when primary_model='average'.
     ! ---------------------------------------------------------------------
     if (USE_SFF .and. PRIMARY_E_FROM_FILE) then
         ! primary 1D background model sigma1D
@@ -179,16 +180,14 @@ program Mod3DMT
     else if (USE_SFF) then
         ! internally computed primary (Primary1D): the layered model and the
         ! primary E-field on the grid, for every transmitter
-        if (.not. PRIMARY_MODEL_FROM_FILE) then
-            call errStop('SFF: depth-averaged primary 1D model is not yet implemented')
-        end if
+        ! (rFile_Model1D is empty for primary_model='average': then sigma0 is averaged)
 #ifdef MPI
         call primary1d_compute(p1d_cfg, grid, airLayers, cUserDef%rFile_Model1D, &
-                               sigmaPrimary, eAllPrimary, taskid==0)
+                               sigmaPrimary, eAllPrimary, taskid==0, sigma0)
         if (taskid==0) then
 #else
         call primary1d_compute(p1d_cfg, grid, airLayers, cUserDef%rFile_Model1D, &
-                               sigmaPrimary, eAllPrimary, .true.)
+                               sigmaPrimary, eAllPrimary, .true., sigma0)
 #endif
         write(0,*) 'Computed the primary electric field solutions for',eAllPrimary%nTx,' periods'
         if (trim(p1d_cfg%output) == 'modem') then

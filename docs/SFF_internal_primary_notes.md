@@ -16,6 +16,25 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-26 (Step 4 implementation)
+- **`primary_model = 'average'` with `primary_field = 'compute'` is active.** The averaged model
+  is built by `primary1d_average_model` and then takes exactly the `.rho` route
+  (`uniform_model_to_1d`): one 1D layer per earth layer, the core at the grid bottom, and
+  `sigmaPrimary` in the 3D model's `paramType` with its air value. `'average'` with
+  `primary_field = 'file'` still stops.
+- **What is averaged:** `sigma0`, the model read in `initGlobalData`. That is the `-F` model, and
+  for `-I` the prior (`rFile_Model`), which is the starting model unless a `dModel` file is
+  given. It is computed once.
+- **Weights:** within a layer all cells have the same radial extent, so the volume weights are
+  the cell areas, (Δλ)(sin φ_n − sin φ_s). That gives the same normalized weights as `V_C`
+  without depending on it; `CellVolume` also prints on every rank. The Python reference
+  (`average_ref.py`) uses true shell volumes and agrees to 1.2e-14.
+- **A laterally uniform layer keeps its value exactly**, in the model's own `paramType`. So
+  `'average'` of a layered model reproduces it bit for bit (T4.1, T4.3).
+- **`Primary1D.model.prm`** (the derived 1D model, as a global1d `.prm`) is now written whenever
+  diagnostics are on (`primary_output /= 'off'` or the surface/Q-response outputs), for the
+  `.rho` and `'average'` routes.
+
 ### 2026-12-26 (Step 3 implementation)
 - **`primary_field = 'compute'` is active (serial and MPI).** `primary1d_compute` runs on every
   MPI rank (it is cheap, and each rank needs `eAllPrimary`); only rank 0 prints and writes the
@@ -44,7 +63,8 @@ rely on. They are committed so that people and Claude read the same notes.
   the prefix `Primary1D`.
 - **`f90/GLOBAL/modelParam/modeldef.f90` now default-initializes its pointers and flags**
   (`modelShell_t%cond`, `%variable`, `%allocated`; `modelParam_t%F`, `L`, `c`, `rho0`, `grid`).
-  This is the one deliberate difference from global1d's copy. See the finding below.
+  global1d's copy has the same change in its working tree (2026-12-26, not committed there yet).
+  See the finding below.
 
 ### 2026-12-25 (Step 2 implementation)
 - **The use-(b) source file is `&forward`'s existing `external_source_file`**, not a new
@@ -168,6 +188,18 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Findings that aren't obvious from the code
 
+- **ModEM's LOG10 conversions are single precision.** `setType_modelParam` (`ModelSpace.f90`)
+  converts between LOG10 and LOGE/LINEAR with `log(10.)`, a default-real constant (relative
+  error 1.4e-8). A LOG10 model is therefore off by about 1.4e-8·|log10 ρ| in its log
+  conductivity. T4.2 sees 2.2e-8 for the LOG10 copy of the cylinder (LOGE and LINEAR: 1.2e-14).
+  Not changed (2026-12-26): a fix would change the results of every LOG10 model.
+- **The averaged primary moves the cylinder's edge sites by up to 6.5 %** (1000 s; ZXY at the
+  sites `021-061`, `041-061`) against the halfspace primary. The averaged σ₁ᴅ makes σ − σ₁ᴅ nonzero across
+  the whole of every layer the quarter-space reaches, up to the boundaries, where the secondary
+  field is set to zero. With the halfspace primary the anomaly is one-sided. Against Cartesian:
+  averaged ZXY 6.6 % max, 0.42 % median; halfspace 4.6 %, 0.27 %. This matters for Step 5,
+  where the design makes `'average'` the default.
+
 - **global1d's `deall_modelParam` frees an undefined pointer** unless the `modelParam_t` is a
   static. It runs `deallocate(P%crust%cond, STAT=status)` whenever `P%allocated` is set, but
   `modelShell_t%cond` has no `=> null()` and nothing allocates it for a `.prm` read. `STAT=` does
@@ -175,7 +207,7 @@ rely on. They are committed so that people and Claude read the same notes.
   main-program statics, which start zeroed. Primary1D's are stack locals, so it crashed in `free()`
   in about half of the release runs and in none of the debug runs or the runs under gdb (gdb turns
   off address randomization). Fixed in ModEM's `f90/GLOBAL` by default initialization (decision
-  2026-12-26). global1d's own copy still has the bug.
+  2026-12-26), and the same fix is in global1d's working tree, not yet committed there.
 - **ModEM's `PI` is wrong in the 11th decimal:** `math_constants` has `PI = 3.14159265357898`
   (true value …358979, the digits transposed), an error of 1.1e-11. global1d's copy is identical,
   so the two codes agree. It is not changed, but tests at 1e-12 must not compare against

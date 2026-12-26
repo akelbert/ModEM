@@ -31,9 +31,9 @@ module global_modeldef
   ! * possible to vary the conductance layer.
   type :: modelShell_t
 
-	  ! the pointers and flags here and in modelParam_t are default-initialized
-	  ! (unlike global1d's): deall_modelParam deallocates cond, and a stack-local
-	  ! modelParam_t (Primary1D) would otherwise free an undefined pointer
+	  ! the pointers and flags here and in modelParam_t are default-initialized:
+	  ! deall_modelParam deallocates cond, and a stack-local modelParam_t
+	  ! (Primary1D) would otherwise free an undefined pointer
 	  real(8), dimension(:,:), pointer		  :: cond => null() !(nx,ny) - conductance
 	  real(8)                                 :: avg ! to use for 1D modelling
 	  logical                                 :: variable = .false., allocated = .false.

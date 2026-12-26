@@ -40,7 +40,9 @@
 ! uniform ModEM .rho), the source (use a: the MT preset rotated to the region
 ! centre; use b: external_source_file, unmodified), the solve on the ModEM
 ! grid's global view (setup_global_grid), and the fill of eAllPrimary and
-! sigmaPrimary. The depth-averaged model (primary_model='average') is Step 4.
+! sigmaPrimary. Step 4: the depth-averaged model (primary_model = 'average',
+! primary1d_average_model): the volume-weighted mean of log conductivity of
+! the 3D model in each earth layer, which then takes the .rho route.
 ! *****************************************************************************
 module Primary1D
 
@@ -87,7 +89,8 @@ module Primary1D
      logical            :: fake_center       = .false.  ! test-only (FWD1D parity); no namelist key
      real(kind=prec)    :: fake_center_lat   = 0.0d0
      real(kind=prec)    :: fake_center_lon   = 0.0d0
-     character(len=256) :: model_file        = ''   ! layered 1D model (.prm); empty = 'average'
+     logical            :: average_model     = .false.  ! primary_model = 'average'
+     character(len=256) :: model_file        = ''   ! layered 1D model (.prm or .rho); '' if average
      character(len=256) :: source_file       = ''   ! arbitrary source (.prm); empty = MT preset
   end type primary1d_cfg_t
 
@@ -103,7 +106,7 @@ module Primary1D
   public :: primary1d_native_to_modem
   public :: primary1d_resolve_conventions
   public :: primary1d_region_centre, primary1d_preset_coeffs
-  public :: primary1d_write_source_prm, primary1d_build_model
+  public :: primary1d_write_source_prm, primary1d_build_model, primary1d_average_model
 #endif
 
   ! base name of the files that the internal primary writes (primary_output,
@@ -138,8 +141,10 @@ contains
     c%esoln_output      = upper(adjustl(ctrl%esoln_output))
     c%surface_output    = ctrl%primary_surface_output
     c%qresponse_output  = ctrl%primary_qresponse_output
+    c%average_model     = (lower(adjustl(ctrl%primary_model)) == 'average')
     c%model_file        = ''
-    if (.not. is_none(ctrl%primary_model_file)) c%model_file = adjustl(ctrl%primary_model_file)
+    if (.not. c%average_model .and. .not. is_none(ctrl%primary_model_file)) &
+         c%model_file = adjustl(ctrl%primary_model_file)
     c%source_file       = ''
     if (.not. is_none(ctrl%external_source_file)) c%source_file = adjustl(ctrl%external_source_file)
 
@@ -210,7 +215,12 @@ contains
        write(*,'(a)') '   '//trim(efile)//'; it is used as given (no rotation, no rescale).'
     else if (use_sff) then
        write(*,'(a)') '   secondary field formulation (SFF) with an internally computed 1D primary;'
-       write(*,'(a)') '   layered model '//trim(p1d_cfg%model_file)//'.'
+       if (p1d_cfg%average_model) then
+          write(*,'(a)') '   layered model: the 3D model averaged over each earth layer (volume-weighted'
+          write(*,'(a)') '   mean of log conductivity).'
+       else
+          write(*,'(a)') '   layered model '//trim(p1d_cfg%model_file)//'.'
+       end if
     else if (bc_from_file) then
        write(*,'(a)') '   boundary conditions from a file (nested or RHS); no SFF.'
     else
@@ -258,7 +268,7 @@ contains
 #ifndef BUILD_SPHERICAL
   ! ***************************************************************************
   ! * Cartesian build: the internal primary is not available (design 6.11)
-  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose)
+  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose, model3d)
     type(primary1d_cfg_t), intent(in)      :: cfg
     type(grid_t), target, intent(in)       :: grid
     type(airLayers_t), intent(in)          :: airLayers
@@ -266,6 +276,7 @@ contains
     type(modelParam_t), intent(inout)      :: sigmaPrimary
     type(solnVectorMTX_t), intent(inout)   :: eAllPrimary
     logical, intent(in)                    :: verbose
+    type(modelParam_t), intent(in), optional :: model3d
     call errStop(trim(primary1d_cartesian_message()))
   end subroutine primary1d_compute
 #endif
@@ -800,6 +811,136 @@ contains
   end function is_global_prm
 
   ! ***************************************************************************
+  ! * the layered 1D model of a laterally uniform ModEM model m on grid (its
+  ! * earth layers): sigmaPrimary is m (same paramType and air value); the 1D
+  ! * model has one layer per earth layer and the core (1e5 S/m, as in FWD1D)
+  ! * at the grid bottom. Stops if m is not laterally uniform (rel 1e-12).
+  ! * Also returns the layers as bottoms (km) and log10 resistivity.
+  subroutine uniform_model_to_1d(grid, m, what, earth, sigmaPrimary, depths_km, logrho)
+
+    type(grid_t), target, intent(in)       :: grid
+    type(modelParam_t), intent(in)         :: m
+    character(*), intent(in)               :: what
+    type(conf1d_t), intent(inout)          :: earth
+    type(modelParam_t), intent(inout)      :: sigmaPrimary
+    real(8), allocatable, intent(out)      :: depths_km(:), logrho(:)
+
+    type(rscalar)                          :: v, v1, vs
+    character(len=80)                      :: ptype
+    real(kind=prec)                        :: vAir, ref, zs
+    integer                                :: nL, k, nzA, nzE, istat
+    character(len=300)                     :: msg
+
+    nzA = grid%nzAir
+    nzE = grid%nzEarth
+    zs  = grid%zEdge(nzA+1)
+    call getType_modelParam(m, ptype)
+    call getValue_modelParam(m, ptype, v1, vAir)
+    do k = 1,nzE
+       ref = max(1.0d0, abs(v1%v(1,1,k)))
+       if (maxval(abs(v1%v(:,:,k) - v1%v(1,1,k))) > 1.0d-12*ref) then
+          write(msg,'(a,i0,a)') 'Primary1D: the layered model is not laterally uniform (earth layer ', &
+               k,'): '//what//' -- the depth-averaged model is primary_model = ''average'''
+          call errStop(trim(msg))
+       end if
+    end do
+    call create_rscalar(grid, v, CELL_EARTH)
+    v%v = v1%v
+    call create_modelParam(grid, ptype, sigmaPrimary, v, vAir)
+    call deall_rscalar(v)
+
+    ptype = LINEAR
+    call getValue_modelParam(m, ptype, vs)
+    nL = nzE
+    allocate(depths_km(nL), logrho(nL), STAT=istat)
+    allocate(earth%layer(nL+1), earth%sigma(nL+1), STAT=istat)
+    earth%layer(1) = 0.0d0
+    do k = 1,nL
+       earth%layer(k+1) = grid%zEdge(nzA+k+1) - zs
+       earth%sigma(k)   = vs%v(1,1,k)
+       depths_km(k)     = earth%layer(k+1)/1.0d3
+       logrho(k)        = -log10(earth%sigma(k))
+    end do
+    earth%sigma(nL+1) = 10.0**( 5.0 ) ! core conductivity, at the grid bottom
+
+    call deall_rscalar(v1)
+    call deall_rscalar(vs)
+
+  end subroutine uniform_model_to_1d
+
+  ! ***************************************************************************
+  ! * primary_model = 'average': the depth-averaged 1D model of the 3D model
+  ! * sigma (design 6.3): in each earth layer, the volume-weighted mean of the
+  ! * natural log of the conductivity, i.e. the volume-weighted geometric mean
+  ! * of sigma. All cells of a layer have the same radial extent, so the volume
+  ! * weights are the cell areas, (lon width) x (sin lat_top - sin lat_bottom).
+  ! * The air is not averaged (its value is kept). The result avg is laterally
+  ! * uniform, on the grid of sigma, in sigma's paramType; a layer that is
+  ! * already uniform keeps its value exactly (so 'average' of a layered model
+  ! * reproduces it bit for bit).
+  subroutine primary1d_average_model(grid, sigma, avg, verbose)
+
+    type(grid_t), target, intent(in)       :: grid
+    type(modelParam_t), intent(in)         :: sigma
+    type(modelParam_t), intent(inout)      :: avg
+    logical, intent(in)                    :: verbose
+
+    type(rscalar)                          :: v0, vl, va
+    character(len=80)                      :: ptype, ptype_ln
+    real(kind=prec)                        :: vAir, mln, wsum, spread
+    real(kind=prec), allocatable           :: w(:,:)
+    integer                                :: i, j, k, nzE, nuni, istat
+
+    nzE = grid%nzEarth
+    call getType_modelParam(sigma, ptype)
+    call getValue_modelParam(sigma, ptype, v0, vAir)
+    ptype_ln = LOGE
+    call getValue_modelParam(sigma, ptype_ln, vl)
+
+    allocate(w(grid%nx, grid%ny), STAT=istat)
+    do j = 1,grid%ny
+       do i = 1,grid%nx
+          w(i,j) = (grid%dy(j)*D2R) * (sin(grid%xEdge(i+1)*D2R) - sin(grid%xEdge(i)*D2R))
+       end do
+    end do
+    wsum = sum(w)
+
+    call create_rscalar(grid, va, CELL_EARTH)
+    nuni = 0
+    spread = 0.0d0
+    do k = 1,nzE
+       if (maxval(v0%v(:,:,k)) == minval(v0%v(:,:,k))) then
+          va%v(:,:,k) = v0%v(1,1,k)
+          nuni = nuni + 1
+       else
+          mln = sum(w * vl%v(:,:,k)) / wsum
+          spread = max(spread, (maxval(vl%v(:,:,k)) - minval(vl%v(:,:,k)))/log(10.0d0))
+          select case (trim(ptype))
+          case ('LOGE')
+             va%v(:,:,k) = mln
+          case ('LOG10')
+             va%v(:,:,k) = mln / log(10.0d0)
+          case ('LINEAR')
+             va%v(:,:,k) = exp(mln)
+          case default
+             call errStop('primary1d_average_model: unknown paramType '//trim(ptype))
+          end select
+       end if
+    end do
+    call create_modelParam(grid, ptype, avg, va, vAir)
+
+    if (verbose) then
+       write(*,'(a,i0,a,i0,a,f8.3,a)') ' Primary1D: depth-averaged model: ', nzE, ' earth layers, ', &
+            nzE-nuni, ' of them laterally varying (largest spread ', spread, ' in log10 sigma)'
+    end if
+    call deall_rscalar(v0)
+    call deall_rscalar(vl)
+    call deall_rscalar(va)
+    deallocate(w, STAT=istat)
+
+  end subroutine primary1d_average_model
+
+  ! ***************************************************************************
   ! * the layered 1D model of the primary, from primary_model_file:
   ! *  - a global1d .prm (layer bottom depths in km, log10 resistivity): the
   ! *    model as given drives the 1D solver, as in FWD1D. sigmaPrimary is its
@@ -812,8 +953,11 @@ contains
   ! *    starts at the grid bottom -- global1d's own .rho -> .prm convention.
   ! * Also returns the model as layer bottoms (km) and log10 resistivity, for
   ! * the diagnostic outputs. The surface must be at depth 0 (grid%oz = 0).
+  ! * An empty model_file is primary_model = 'average': model3d (the 3D model)
+  ! * averaged over each earth layer (primary1d_average_model), which then takes
+  ! * the route of a laterally uniform ModEM model.
   subroutine primary1d_build_model(grid, airLayers, model_file, ggrid, earth, sigmaPrimary, &
-                                   depths_km, logrho, verbose)
+                                   depths_km, logrho, verbose, model3d)
 
     type(grid_t), target, intent(in)       :: grid
     type(airLayers_t), intent(in)          :: airLayers
@@ -823,14 +967,15 @@ contains
     type(modelParam_t), intent(inout)      :: sigmaPrimary
     real(8), allocatable, intent(out)      :: depths_km(:), logrho(:)
     logical, intent(in)                    :: verbose
+    type(modelParam_t), intent(in), optional :: model3d
 
     type(global_modelParam_t)              :: gmodel
     type(grid_t), target                   :: g1
     type(airLayers_t)                      :: air1
     type(modelParam_t)                     :: m1
-    type(rscalar)                          :: v, v1, vs
+    type(rscalar)                          :: v
     character(len=80)                      :: ptype
-    real(kind=prec)                        :: vAir, ztop, zbot, zmid, zs, zbot_grid, d, ref
+    real(kind=prec)                        :: ztop, zbot, zmid, zs, zbot_grid, d, ref
     real(kind=prec), parameter             :: TOL_M = 1.0d0
     integer                                :: nL, i, k, il, nzA, nzE, istat
     character(len=300)                     :: msg
@@ -843,7 +988,21 @@ contains
     zs  = grid%zEdge(nzA+1)
     zbot_grid = grid%zEdge(grid%nz+1) - zs
 
-    if (is_global_prm(model_file)) then
+    if (len_trim(model_file) == 0) then
+       ! ---- primary_model = 'average': the 3D model averaged over each earth
+       ! layer, then exactly the route of a laterally uniform ModEM model
+       if (.not. present(model3d)) then
+          call errStop('Primary1D: primary_model = ''average'' needs the 3D model')
+       end if
+       call primary1d_average_model(grid, model3d, m1, verbose)
+       call uniform_model_to_1d(grid, m1, 'the depth-averaged 3D model', earth, sigmaPrimary, &
+                                depths_km, logrho)
+       call deall_modelParam(m1)
+       if (verbose) then
+          write(*,'(a,i0,a,f10.3,a)') ' Primary1D: layered model (the depth-averaged 3D model), ', nzE, &
+               ' layers; core at the grid bottom, ', (grid%zEdge(grid%nz+1) - zs)/1.0d3, ' km'
+       end if
+    else if (is_global_prm(model_file)) then
        ! ---- global1d layered .prm: as FWD1D reads it
        call global_read_modelParam(gmodel, model_file)
        if (gmodel%nL /= gmodel%nc) then
@@ -927,37 +1086,7 @@ contains
                        trim(model_file))
        end if
 
-       call getType_modelParam(m1, ptype)
-       call getValue_modelParam(m1, ptype, v1, vAir)
-       do k = 1,nzE
-          ref = max(1.0d0, abs(v1%v(1,1,k)))
-          if (maxval(abs(v1%v(:,:,k) - v1%v(1,1,k))) > 1.0d-12*ref) then
-             write(msg,'(a,i0,a)') 'Primary1D: the layered model file is not laterally uniform (earth layer ', &
-                  k,'): '//trim(model_file)//' -- the depth-averaged model is primary_model = ''average'''
-             call errStop(trim(msg))
-          end if
-       end do
-       call create_rscalar(grid, v, CELL_EARTH)
-       v%v = v1%v
-       call create_modelParam(grid, ptype, sigmaPrimary, v, vAir)
-       call deall_rscalar(v)
-
-       ptype = LINEAR
-       call getValue_modelParam(m1, ptype, vs)
-       nL = nzE
-       allocate(depths_km(nL), logrho(nL), STAT=istat)
-       allocate(earth%layer(nL+1), earth%sigma(nL+1), STAT=istat)
-       earth%layer(1) = 0.0d0
-       do k = 1,nL
-          earth%layer(k+1) = grid%zEdge(nzA+k+1) - zs
-          earth%sigma(k)   = vs%v(1,1,k)
-          depths_km(k)     = earth%layer(k+1)/1.0d3
-          logrho(k)        = -log10(earth%sigma(k))
-       end do
-       earth%sigma(nL+1) = 10.0**( 5.0 ) ! core conductivity, at the grid bottom
-
-       call deall_rscalar(v1)
-       call deall_rscalar(vs)
+       call uniform_model_to_1d(grid, m1, trim(model_file), earth, sigmaPrimary, depths_km, logrho)
        call deall_modelParam(m1)
        call deall_grid(g1)
        if (air1%allocated) deallocate(air1%Dz, STAT=istat)
@@ -994,7 +1123,7 @@ contains
   ! * 'global' ask for (through primary1d_run_fwd1d, on the same model, source
   ! * and grid); primary_output = 'modem' (the eAllPrimary dump) is written by
   ! * the caller (primary1d_esoln_name).
-  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose)
+  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose, model3d)
 
     type(primary1d_cfg_t), intent(in)      :: cfg
     type(grid_t), target, intent(in)       :: grid
@@ -1003,6 +1132,7 @@ contains
     type(modelParam_t), intent(inout)      :: sigmaPrimary
     type(solnVectorMTX_t), intent(inout)   :: eAllPrimary
     logical, intent(in)                    :: verbose
+    type(modelParam_t), intent(in), optional :: model3d
 
     type(grid_t), target                   :: ggrid, ggrid_out
     type(conf1d_t)                         :: earth
@@ -1043,7 +1173,7 @@ contains
     ! the global view of the ModEM grid, and the layered model
     call setup_global_grid(grid, ggrid)
     call primary1d_build_model(grid, airLayers, model_file, ggrid, earth, sigmaPrimary, &
-                               depths_km, logrho, verbose)
+                               depths_km, logrho, verbose, model3d)
 
     ! ---- the source coefficients per transmitter and mode
     allocate(Tsolve(nTx), STAT=istat)
@@ -1191,13 +1321,19 @@ contains
           call primary1d_write_source_prm(PRIMARY1D_OUTPUT_BASE//'.source.prm', Tsolve, coeffAll, &
                ' Primary1D: the rotated MT preset is written to')
        end if
+       ! the layered model as a global1d .prm, unless it was given as one (the
+       ! .rho route, or the depth-averaged model)
+       ! (nested: Fortran need not short-circuit .and., and ifx does not)
+       layered_for_diag = ''
+       if (len_trim(model_file) > 0) then
+          if (is_global_prm(model_file)) layered_for_diag = model_file
+       end if
+       if (len_trim(layered_for_diag) == 0) then
+          layered_for_diag = PRIMARY1D_OUTPUT_BASE//'.model.prm'
+          call write_layered_prm(layered_for_diag, depths_km, logrho)
+          write(*,'(a)') ' Primary1D: the layered model is written to '//trim(layered_for_diag)
+       end if
        if (cfg%surface_output .or. cfg%qresponse_output .or. trim(cfg%output) == 'global') then
-          if (is_global_prm(model_file)) then
-             layered_for_diag = model_file
-          else
-             layered_for_diag = PRIMARY1D_OUTPUT_BASE//'.model.prm'
-             call write_layered_prm(layered_for_diag, depths_km, logrho)
-          end if
           dcfg = cfg
           if (trim(cfg%output) /= 'global') dcfg%output = 'off'
           dcfg%fake_center = .false.

@@ -132,8 +132,8 @@ Contains
   ! * sets the ForwardSolver flags PRIMARY_MODEL_FROM_FILE / PRIMARY_E_FROM_FILE,
   ! * and copies the namelist file paths into the canonical rFile_Model1D /
   ! * rFile_EMsoln consumed by the primary-load path. Three combinations are
-  ! * supported: (1) and (2) are active; (3), the depth-averaged model, is
-  ! * Step 4. An internally computed primary (2, 3) needs the spherical build.
+  ! * supported: (1) file/file, (2) file/compute and (3) average/compute. An
+  ! * internally computed primary (2, 3) needs the spherical build.
   subroutine configure_SFF_from_namelist(cUserDef)
 
     type(userdef_control), intent(inout) :: cUserDef
@@ -186,8 +186,9 @@ Contains
         ! (2) primary_model='file', primary_field='compute' -- ACTIVE (Primary1D)
         continue
     else if ((.not. PRIMARY_MODEL_FROM_FILE) .and. (.not. PRIMARY_E_FROM_FILE)) then
-        ! (3) primary_model='average', primary_field='compute' -- reserved
-        call errStop('SFF mode (primary_model=average, primary_field=compute) is not yet implemented')
+        ! (3) primary_model='average', primary_field='compute' -- ACTIVE (Primary1D:
+        ! the 3D model averaged over each earth layer)
+        cUserDef%rFile_Model1D = ''
     else
         ! primary_model='average', primary_field='file' -- not a supported pairing
         call errStop('SFF mode (primary_model=average, primary_field=file) is not supported')
@@ -263,7 +264,7 @@ Contains
     ! configure_SFF_from_namelist):
     !   (1) primary_model='file',    primary_field='file'    -- ACTIVE
     !   (2) primary_model='file',    primary_field='compute' -- ACTIVE (Primary1D)
-    !   (3) primary_model='average', primary_field='compute' -- reserved (stub)
+    !   (3) primary_model='average', primary_field='compute' -- ACTIVE (Primary1D)
     ! ---------------------------------------------------------------------
     inquire(FILE=cUserDef%rFile_EMsoln,EXIST=exists)
     if (cUserDef%job==SECONDARY_FIELD) then

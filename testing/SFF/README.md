@@ -19,6 +19,9 @@ The plan, the list of tests and the results log are in
 | `unit/run_step2_gnu.sh <buildroot> <global1d>` | Step 2 tests T2.2, T2.3, T2.5: `Primary1D` vs standalone FWD1D, one FWD1D build per option variant |
 | `unit/run_step2_intel.sh <buildroot>` | T2.5 and T2.4 with ifx (replays the gnu variants; run the gnu script first) |
 | `unit/run_step3_gnu.sh <buildroot> <global1d>` | Step 3 tests T3.1–T3.8 (the computed primary in `-F` runs; anchors against FWD1D on the dump's grid); `TC=intel` or `unit/run_step3_intel.sh` for ifx, which also compares with the gnu primaries |
+| `unit/run_step4.sh <buildroot>` | Step 4 tests T4.1–T4.4 (`primary_model = 'average'`); `TC=intel` for ifx, which also compares with the gnu primaries |
+| `unit/average_ref.py <model.rho> <Primary1D.model.prm> [tol]` | T4.2: the depth-averaged model from true spherical-cell volumes, against the run's |
+| `unit/convert_rho_type.py <in.rho> <out.rho> <LOGE\|LOG10\|LINEAR>` | rewrites a model file in another `paramType` |
 | `unit/test_step3.f90` | `rotation` (T3.1, T3.4), `anchor` (FWD1D on the grid of a dump, T3.2/T3.3), `bc2rhs` (a dump's boundary values as an RHS file, T3.6) |
 | `unit/esoln_modes.py <dump> [tol]` | T3.4: the two modes' surface \|E\| at the centre |
 | `unit/build_unit_{gnu.sh,intel.bat}` | link a unit-test program against a ModEM build |
