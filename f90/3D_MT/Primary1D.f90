@@ -1188,8 +1188,8 @@ contains
        call deall_grid(g1)
        if (air1%allocated) deallocate(air1%Dz, STAT=istat)
        if (verbose) then
-          write(*,'(a,i0,a,f10.3,a)') ' Primary1D: layered model (laterally uniform ModEM model), ', nL, &
-               ' layers; core at the grid bottom, ', earth%layer(nL+1)/1.0d3, ' km'
+          write(*,'(a,i0,a,f10.3,a)') ' Primary1D: layered model (laterally uniform ModEM model), ', nzE, &
+               ' layers; core at the grid bottom, ', zbot_grid/1.0d3, ' km'
        end if
     end if
 
