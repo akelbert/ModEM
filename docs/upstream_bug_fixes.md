@@ -1,0 +1,135 @@
+# Bug fixes to propagate upstream
+
+This lists the fixes to pre-existing bugs made on the `spherical-sff` branch while working on
+the internally computed 1D primary. They are independent of the SFF changes, so they can go to
+upstream (`magnetotellurics/ModEM`, `main` and `develop`) before the rest of the branch does.
+
+Each entry says:
+- what was wrong, and who is affected;
+- the commit, and whether it holds only the fix ("pure") or the fix mixed with other work
+  ("mixed", with the exact files or hunks to take);
+- how it was checked.
+
+"Upstream" below was checked against `upstream/main` and `upstream/develop` on 2026-12-26.
+A bug marked "present upstream" still has its pristine code there.
+
+To carry a fix over:
+- a pure commit: `git cherry-pick <commit>` (drop the `docs/` and `testing/` parts if they
+  are not wanted upstream);
+- a mixed commit: `git diff <commit>^ <commit> -- <files> | git apply`, then commit.
+
+## ModEM (`magnetotellurics/ModEM`)
+
+| # | Bug | Commit | Kind | Upstream |
+|---|---|---|---|---|
+| 1 | The grid as read from a model file has no origin | `c0af2ec6` | pure | present |
+| 2 | The nested-BC path crashes: `bAll` is never allocated | `c0af2ec6` | pure | present |
+| 3 | ifx rejects `modelParam_IO_Binary.f90` (error #6645) | `6bfb0b8e` | mixed | present |
+| 4 | LOG10 conversions use a single-precision `log(10.)` | `41a680a7` | pure | present |
+
+### 1. The grid as read from a model file has no origin
+
+- **Files:** `f90/3D_MT/modelParam/modelParamIO/modelParam_IO_WS.f90`,
+  `modelParam_IO_Mackie.f90`.
+- **Bug:** `read_modelParam_ws` calls `update_airlayers`, which runs `setup_grid`, *before* it
+  reads the origin line. `grid%ox` and `grid%oy` end up set, but `xEdge`, `yEdge`, `xCenter`,
+  `yCenter` are computed without them: `xEdge(1) = 0`. `read_modelParam_mackie` never calls
+  `setup_grid` at all.
+- **Who is affected:** anything that uses the grid as read rather than a `copy_grid` copy,
+  because `copy_grid` reruns `setup_grid`. The solver, metric elements and data functionals
+  work on copies and are not affected (serial and MPI). Nested BCs are affected:
+  `interpolate_BC_from_E_soln` takes its sample points from the main grid, so the boundary
+  values are sampled at points shifted by (−ox, −oy). On the cylinder test model the nested
+  solution differs from the original by up to 1.8e-2 (Cartesian) and 2.2e-2 (spherical);
+  with the fix, by up to 8e-5. A model with lateral structure near its edges would be hit
+  harder.
+- **Fix:** `read_modelParam_ws` reruns `setup_grid` after it reads the origin and `rotdeg`;
+  `read_modelParam_mackie` calls `setup_grid`.
+- **Checks:** all non-nested forward responses byte-identical to the pristine code (gfortran
+  and ifx); the nest gates below. The Mackie change is compiled but untested, for lack of a
+  test model in that format.
+
+### 2. The nested-BC path crashes: `bAll` is never allocated
+
+- **Files:** `f90/3D_MT/ForwardSolver.f90` (`unpack_BC_from_file`), `f90/Mod3DMT.f90`.
+- **Bug:** `unpack_BC_from_file(bAll)` needs `bAll` allocated, and nothing allocates it on the
+  nested-BC path (serial and MPI), nor on the MPI workers for the RHS-file and E0-file BC
+  paths. The run segfaults in `initSolver` (`bAll%combs(iTx)`).
+- **Fix:** `unpack_BC_from_file(grid, bAll)` creates `bAll` itself; the callers in
+  `Mod3DMT.f90` pass the grid.
+- **Checks:** a model nested in its own E solution (`testing/SFF/check_nest.sh`, cases
+  `nest_cart_cyl` and `nest_sph_cyl_U`) reproduces the original run to ≤ 8.3e-5 (gfortran),
+  ≤ 2.1e-5 (gfortran MPI np=4), ≤ 9.5e-5 (ifx). Before the fix it crashed.
+- **Note:** fixes 1 and 2 are in the same commit; the nest test needs both.
+
+### 3. ifx rejects `modelParam_IO_Binary.f90` (error #6645)
+
+- **File:** `f90/3D_MT/modelParam/modelParamIO/modelParam_IO_Binary.f90`.
+- **Bug:** `writeVec_modelParam_binary` and `readVec_modelParam_binary` are separate module
+  procedures declared as plain `subroutine`. gfortran accepts this; ifx stops with error #6645.
+- **Fix:** declare them `module subroutine` (2 lines).
+- **Commit:** `6bfb0b8e` is mixed (Step 0). Take only this file:
+  `git diff 6bfb0b8e^ 6bfb0b8e -- f90/3D_MT/modelParam/modelParamIO/modelParam_IO_Binary.f90`.
+- **Checks:** builds with gfortran and ifx.
+
+### 4. LOG10 conversions use a single-precision `log(10.)`
+
+- **File:** `f90/3D_MT/modelParam/ModelSpace.f90` (`setType_modelParam`).
+- **Bug:** conversions between LOG10 and LOGE or LINEAR multiply or divide by `log(10.)`, a
+  default-real (single-precision) constant with a relative error of 1.4e-8. A LOG10 model is
+  off by about 1.4e-8·|log10 σ| in log conductivity after each conversion.
+- **Who is affected:** every model read or written as LOG10. LOGE and LINEAR models are not.
+- **Fix:** `log(10.0d0)` in all six places.
+- **Effect:** results for LOG10 models change by about 1e-8 relative. That is far below
+  any data error, but it means LOG10 runs are not byte-identical to before.
+- **Checks:** the per-layer averages of a LOG10 copy of the cylinder model match an
+  independent double-precision reference to 1.2e-14 (ifx 9.6e-15), the same as the LOGE and
+  LINEAR copies; before the fix, 2.2e-8. All regression cases (LOGE models) are
+  byte-identical, on gfortran and ifx.
+
+## ModEM-global1d (`upstream/global1d`) and ModEM-global
+
+| # | Bug | Where | Upstream |
+|---|---|---|---|
+| 5 | `deall_modelParam` frees an undefined pointer | `48a42112` (ModEM's `f90/GLOBAL` copy); ModEM-global1d working tree, uncommitted | present |
+
+### 5. `deall_modelParam` frees an undefined pointer
+
+- **File:** `EARTH/modelParam/modeldef.f90` in ModEM-global1d (ModEM's copy:
+  `f90/GLOBAL/modelParam/modeldef.f90`). ModEM-global's `modeldef` differs from global1d's
+  only by `nModes`, so it most likely has the same bug.
+- **Bug:** `deall_modelParam` runs `deallocate(P%crust%cond, STAT=status)` whenever
+  `P%allocated` is set. `modelShell_t%cond` has no `=> null()`, and nothing allocates it when
+  a `.prm` is read. `STAT=` does not protect against an undefined pointer.
+- **Who is affected:** any `modelParam_t` that is not a static. FWD1D is not affected,
+  because its variables are main-program statics, which start zeroed. A stack-local one
+  (ModEM's Primary1D) crashed in `free()` in about half of the release runs.
+- **Fix:** default-initialize the pointers and flags of `modelShell_t` and `modelParam_t`
+  (`cond => null()`, `variable = .false.`, `allocated = .false.`; `F`, `L`, `c`, `rho0`,
+  `grid` `=> null()`).
+- **Status:** in ModEM as part of the mixed commit `48a42112` (take
+  `f90/GLOBAL/modelParam/modeldef.f90` only, then copy the edit to global1d's
+  `EARTH/modelParam/modeldef.f90`). In ModEM-global1d the same edit is in the working tree,
+  not committed.
+- **Checks:** with the patched global1d, FWD1D's parity tests (ModEM Step 2 suite, 102/102)
+  pass; ModEM's Primary1D no longer crashes (Step 3 and 4 suites, gfortran and ifx).
+
+## Found, not fixed
+
+Known pre-existing problems that were left alone. They are here so that they are not
+rediscovered.
+
+- **`PI` is wrong in the 11th decimal** (`f90/UTILS/math_constants.f90`):
+  `PI = 3.14159265357898` (true value …358979, digits transposed), an error of 1.1e-11.
+  global1d has the same constant, so the two codes agree. Fixing it would change every
+  spherical result slightly.
+- **Debug builds stop before a case runs.** `-ffpe-trap=zero` traps a `1/dz` in
+  `update_airlayers` → `copy_grid` → `setup_grid`, before the air `dz` are set;
+  `-fcheck=pointer` traps `size(txDict)` on an unassociated pointer in `update_txDict`. Both
+  are harmless in release builds.
+- **File-name arguments are `character(80)`**, so long paths are cut off without a warning.
+
+## Not upstream bugs
+
+- `USER_CTRL_N_STRINGS` one too high (38 for 37) was fixed in `b129b78d`. It came from the
+  namelist work merged into this branch; `upstream/develop` already has 37.
