@@ -28,7 +28,8 @@ To carry a fix over:
 | 4 | LOG10 conversions use a single-precision `log(10.)` | `41a680a7` | pure | present |
 | 6 | The `-N` namelist template does not run: `&settings` gets `CovType`, which the reader rejects | `5e96df46` | pure | `develop` only |
 | 7 | The `&io` reader reports "section '&forward' was read" | `5e96df46` | pure | `develop` only |
-| 8 | With mixed transmitter types, a transmitter reuses the previous one's RHS (`b0`) | (this commit) | pure | present |
+| 8 | With mixed transmitter types, a transmitter reuses the previous one's RHS (`b0`) | `ee55c24a` | pure | present |
+| 9 | With ifx, the `-N` namelist template does not run: long lines wrap | (this commit) | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 
@@ -131,6 +132,20 @@ To carry a fix over:
   depended on the preceding transmitter (130 % between two runs that differ only in the MT
   mechanism); with the fix it is zero in both, and the MT data equal an MT-only run. B1, B2
   and the nested cases are byte-identical; gfortran and ifx.
+
+### 9. With ifx, the `-N` namelist template does not run
+
+- **File:** `f90/UserCtrl.f90` (the `gen_nml_section_*` writers).
+- **Bug:** the template lines are written list-directed, `write(nl_fid, *)`. ifx wraps
+  list-directed records at 80 columns, so a longer line (on `main` and `develop`, the 147-column
+  `CovType` comment in `&settings`) continues on the next line outside the comment. Reading
+  the file then stops with "too many values for NAMELIST variable". gfortran does not wrap.
+- **Who is affected:** anyone who runs with the template an ifx build writes.
+- **Fix:** write each line with the `'(a)'` format. The lines lose list-directed output's
+  leading blank, which the namelist reader does not need.
+- **Checks:** the `-N` templates of the ifx spherical and Cartesian builds run unchanged and give
+  data identical to the runs without a namelist (spherical) and to the B1 baseline
+  (Cartesian); the gfortran templates do too.
 
 ## ModEM-global1d (`upstream/global1d`) and ModEM-global
 

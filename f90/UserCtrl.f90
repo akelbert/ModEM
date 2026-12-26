@@ -1190,12 +1190,12 @@ Contains
 
       integer, intent(in) :: nl_fid
 
-      write(nl_fid, *) "&settings"
-      write(nl_fid, *) "    ! 'output_level' below overrides -V passed in on the command line"
-      write(nl_fid, *) "    output_level = 'regular'"
-      write(nl_fid, *) "    ! covariance_type: 'AR' (default) | 'H1' (Bi-Helmholtz). (Note: namelist value is not currently applied; set CovType in the covariance file header.)"
-      write(nl_fid, *) "    covariance_type = 'AR'"
-      write(nl_fid, *) "/"
+      write(nl_fid, '(a)') "&settings"
+      write(nl_fid, '(a)') "    ! 'output_level' below overrides -V passed in on the command line"
+      write(nl_fid, '(a)') "    output_level = 'regular'"
+      write(nl_fid, '(a)') "    ! covariance_type: 'AR' (default) | 'H1' (Bi-Helmholtz). (Note: namelist value is not currently applied; set CovType in the covariance file header.)"
+      write(nl_fid, '(a)') "    covariance_type = 'AR'"
+      write(nl_fid, '(a)') "/"
 
   end subroutine gen_nml_section_settings
 
@@ -1276,16 +1276,16 @@ Contains
 
       integer :: nl_fid
 
-      write(nl_fid, *) '&forward'
-      write(nl_fid, *) '    SFF = .false.  ! .true. forces the secondary field formulation (SFF)'
-      write(nl_fid, *) '    primary_model = "file"      ! source of the 1D model: "file" | "average"'
-      write(nl_fid, *) '    primary_model_file = "none" ! 1D model file when primary_model = "file"'
-      write(nl_fid, *) '    primary_field = "file"      ! source of the primary E-field: "file" | "compute"'
-      write(nl_fid, *) '    primary_field_file = "none" ! primary E-field (.esoln) when primary_field = "file"'
-      write(nl_fid, *) '    esoln_output = "ALL"        ! EM solution output granularity: "ALL" | "PER_PERIOD" | "PER_PERIOD_MODE"'
-      write(nl_fid, *) '    external_source_file = "none"   ! lets you set up an external source in spherical harmonics = "file"'
-      write(nl_fid, *) '    primary_normalization = "auto"  ! primary E scale: "auto" | "modem" (1/(i omega mu0 G)) | "none"'
-      write(nl_fid, *) '/'
+      write(nl_fid, '(a)') '&forward'
+      write(nl_fid, '(a)') '    SFF = .false.  ! .true. forces the secondary field formulation (SFF)'
+      write(nl_fid, '(a)') '    primary_model = "file"      ! source of the 1D model: "file" | "average"'
+      write(nl_fid, '(a)') '    primary_model_file = "none" ! 1D model file when primary_model = "file"'
+      write(nl_fid, '(a)') '    primary_field = "file"      ! source of the primary E-field: "file" | "compute"'
+      write(nl_fid, '(a)') '    primary_field_file = "none" ! primary E-field (.esoln) when primary_field = "file"'
+      write(nl_fid, '(a)') '    esoln_output = "ALL"        ! EM solution output granularity: "ALL" | "PER_PERIOD" | "PER_PERIOD_MODE"'
+      write(nl_fid, '(a)') '    external_source_file = "none"   ! lets you set up an external source in spherical harmonics = "file"'
+      write(nl_fid, '(a)') '    primary_normalization = "auto"  ! primary E scale: "auto" | "modem" (1/(i omega mu0 G)) | "none"'
+      write(nl_fid, '(a)') '/'
 
   end subroutine gen_nml_section_forward
 
@@ -1347,15 +1347,15 @@ Contains
 
       integer, intent(in) :: nl_fid
 
-      write(nl_fid, *) "&io"
-      write(nl_fid, *) "    data_input_format = 'ASCII'"
-      write(nl_fid, *) "    data_output_format = 'ASCII'"
-      write(nl_fid, *) "    model_input_format = 'WS'"
-      write(nl_fid, *) "    model_output_format = 'WS'"
-      write(nl_fid, *) "    efield_input_format = 'binary' ! Not yet implemented"
-      write(nl_fid, *) "    efield_output_format = 'binary' ! Not yet implemented"
-      write(nl_fid, *) "    jacobian_output_format = 'binary' ! Not yet implemented"
-      write(nl_fid, *) "/"
+      write(nl_fid, '(a)') "&io"
+      write(nl_fid, '(a)') "    data_input_format = 'ASCII'"
+      write(nl_fid, '(a)') "    data_output_format = 'ASCII'"
+      write(nl_fid, '(a)') "    model_input_format = 'WS'"
+      write(nl_fid, '(a)') "    model_output_format = 'WS'"
+      write(nl_fid, '(a)') "    efield_input_format = 'binary' ! Not yet implemented"
+      write(nl_fid, '(a)') "    efield_output_format = 'binary' ! Not yet implemented"
+      write(nl_fid, '(a)') "    jacobian_output_format = 'binary' ! Not yet implemented"
+      write(nl_fid, '(a)') "/"
 
   end subroutine gen_nml_section_io
 
@@ -1462,16 +1462,16 @@ Contains
 
       integer :: nl_fid
 
-      write(nl_fid, *) '&primary1d'
-      write(nl_fid, *) '    primary_solver = "S1"          ! 1D solver: "S1" (field1d) | "S2" (field1d_s2, cross-check)'
-      write(nl_fid, *) '    source_convention = "auto"     ! convention of the source coefficients and output:'
-      write(nl_fid, *) '                                   ! "auto" | "EGBERTKELBERT2012_MODEM" | "LWS" | "NATIVE" | ...'
-      write(nl_fid, *) '    primary_output = "off"         ! write the computed primary: "off" | "modem" | "global"'
-      write(nl_fid, *) '    primary_surface_output = .false.    ! also write surface fields at cell centres'
-      write(nl_fid, *) '    primary_qresponse_output = .false.  ! also write Q- and C-responses of the 1D model'
-      write(nl_fid, *) '    average_rule = "boundary"      ! 1D model for primary_model = "average", per earth layer:'
-      write(nl_fid, *) '                                   ! "boundary" (median over the side cells) | "volume" (volume mean)'
-      write(nl_fid, *) '/'
+      write(nl_fid, '(a)') '&primary1d'
+      write(nl_fid, '(a)') '    primary_solver = "S1"          ! 1D solver: "S1" (field1d) | "S2" (field1d_s2, cross-check)'
+      write(nl_fid, '(a)') '    source_convention = "auto"     ! convention of the source coefficients and output:'
+      write(nl_fid, '(a)') '                                   ! "auto" | "EGBERTKELBERT2012_MODEM" | "LWS" | "NATIVE" | ...'
+      write(nl_fid, '(a)') '    primary_output = "off"         ! write the computed primary: "off" | "modem" | "global"'
+      write(nl_fid, '(a)') '    primary_surface_output = .false.    ! also write surface fields at cell centres'
+      write(nl_fid, '(a)') '    primary_qresponse_output = .false.  ! also write Q- and C-responses of the 1D model'
+      write(nl_fid, '(a)') '    average_rule = "boundary"      ! 1D model for primary_model = "average", per earth layer:'
+      write(nl_fid, '(a)') '                                   ! "boundary" (median over the side cells) | "volume" (volume mean)'
+      write(nl_fid, '(a)') '/'
 
   end subroutine gen_nml_section_primary1d
 
