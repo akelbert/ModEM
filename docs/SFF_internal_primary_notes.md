@@ -16,6 +16,30 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-26 (Step 4 amendment: the boundary rule and the report)
+- **`primary_model = 'average'` takes the side median by default** (user decision): per earth
+  layer, the median of ln σ over the side cells (the outermost ring, unweighted). The volume
+  mean stays as `&primary1d average_rule = 'volume'`. This replaces the design's
+  volume-weighted default (design §0, §6.3).
+- **Why:** the SFF sets the secondary field to zero on the sides, which is exact only where the
+  model next to the sides is the layered model. The median makes the mismatch zero on as much
+  of the sides as possible, and the interior (usually the target) does not pull it. On the
+  cylinder model it is the halfspace (100 Ω·m), and the run is identical to the halfspace
+  primary (T4.5). On the cylinder alone in 100 Ω·m it is the background exactly, where the
+  volume mean is 0.115 decades too conductive at 6–16 km and puts a 5 % secondary field on
+  every side at 4 s (0.1 % with the median).
+- **Every internal-primary run prints a report** (rank 0, `primary1d_boundary_report`): what
+  the layered model is; the expected error at each side per period, |Z(column)/Z(layered) − 1|
+  from plane-wave 1D impedances of the side columns; the share of side cells above 1 %; the
+  penetration depth |C|; a warning above 5 %; and the user's options. On the cylinder (T4.7)
+  the estimate matches the measured side field to within 20 % at 4 and 63 s. At 1000 s, where
+  |C| (70–110 km) is comparable to the domain, the measured value is down to half the
+  estimate. The report says so. It does not include the field of interior structure that
+  reaches the sides (up to 3 % at 1000 s on the cylinder alone).
+- **The volume rule's mean changed in the last digit** (1.5e-15 relative), because the sum now
+  sits in a branch and the compiler orders it differently. Data move by ≤ 8e-6 at 1000 s
+  (solver tolerance). The Python reference still agrees to 1.0e-14.
+
 ### 2026-12-26 (Step 4 implementation)
 - **`primary_model = 'average'` with `primary_field = 'compute'` is active.** The averaged model
   is built by `primary1d_average_model` and then takes exactly the `.rho` route
@@ -195,12 +219,17 @@ rely on. They are committed so that people and Claude read the same notes.
   Fixed 2026-12-26 (user decision, separate commit): `log(10.0d0)`. LOG10 models change by
   about 1e-8 in log conductivity; LOGE and LINEAR models are unaffected. Listed in
   `docs/upstream_bug_fixes.md`.
-- **The averaged primary moves the cylinder's edge sites by up to 6.5 %** (1000 s; ZXY at the
-  sites `021-061`, `041-061`) against the halfspace primary. The averaged σ₁ᴅ makes σ − σ₁ᴅ nonzero across
-  the whole of every layer the quarter-space reaches, up to the boundaries, where the secondary
-  field is set to zero. With the halfspace primary the anomaly is one-sided. Against Cartesian:
-  averaged ZXY 6.6 % max, 0.42 % median; halfspace 4.6 %, 0.27 %. This matters for Step 5,
-  where the design makes `'average'` the default.
+- **The volume-averaged primary moved the cylinder's edge sites by up to 6.5 %** (1000 s; ZXY at
+  the sites `021-061`, `041-061`) against the halfspace primary. The cylinder model has a
+  vertical contact through the full depth (10 Ω·m in the west 24 of 68 columns, 100 Ω·m in the
+  east), crossing the south and north sides. The SFF sets the secondary field to zero on the
+  sides, so wherever the side columns differ from σ₁ᴅ the side field is wrong by about
+  |Z(column)/Z(σ₁ᴅ) − 1|. Measured one cell in: with the halfspace, 64–77 % on the S, N and W
+  sides and 0.1–3 % on the east side; with the volume mean (≈40 Ω·m), 29–83 % on all four.
+  The sites near the east side see the difference. Against Cartesian: volume mean ZXY 6.6 % max,
+  0.42 % median; halfspace 4.6 %, 0.27 %. This led to the boundary rule (decisions, Step 4
+  amendment). No layered model can match a structure that crosses the sides; the options are
+  more padding, nesting, or side values that vary along the sides (not implemented).
 
 - **global1d's `deall_modelParam` frees an undefined pointer** unless the `modelParam_t` is a
   static. It runs `deallocate(P%crust%cond, STAT=status)` whenever `P%allocated` is set, but

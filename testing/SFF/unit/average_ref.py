@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """T4.2 reference for primary_model = 'average'.
 
-    average_ref.py <model.rho> <Primary1D.model.prm> [tol]
+    average_ref.py [--boundary] <model.rho> <Primary1D.model.prm> [tol]
 
 Reads a spherical ModEM model (WS format: dx latitude and dy longitude widths in
 degrees, dz in metres, origin line 'lat0 lon0 0'), computes the depth-averaged 1D
 model independently of ModEM: in each earth layer the mean of ln(conductivity)
 weighted by the true volumes of the spherical cells,
     V = (r_top^3 - r_bot^3)/3 * dlon * (sin lat_n - sin lat_s),  r = 6371 km - depth,
-and compares it with the layered model that the run wrote (Primary1D.model.prm:
+or, with --boundary (average_rule = 'boundary', the default rule), the median
+of ln(conductivity) over the side cells of the layer (the outermost ring,
+unweighted), and compares it with the layered model that the run wrote (Primary1D.model.prm:
 layer bottoms in km and log10 resistivity). Pass if |log10 rho| differs by at
 most tol (default 1e-12) and the layer bottoms agree to 1e-9 km.
 """
 import math
+import statistics
 import sys
 
 R = 6371.0e3
@@ -58,8 +61,12 @@ def read_prm(fname):
 
 
 def main():
-    model, prm = sys.argv[1:3]
-    tol = float(sys.argv[3]) if len(sys.argv) > 3 else 1e-12
+    args = sys.argv[1:]
+    boundary = args[0] == '--boundary'
+    if boundary:
+        args = args[1:]
+    model, prm = args[0:2]
+    tol = float(args[2]) if len(args) > 2 else 1e-12
     nx, ny, nz, ptype, dx, dy, dz, v, ox = read_rho(model)
     lat = [ox]
     for d in dx:
@@ -83,14 +90,19 @@ def main():
                 den += w
                 vals.add(v[i][j][k])
         nvar += len(vals) > 1
-        ref = -(num / den) / math.log(10.0)          # log10 resistivity
+        if boundary:
+            side = [ln_sigma(v[i][j][k], ptype) for i in range(nx) for j in range(ny)
+                    if i in (0, nx - 1) or j in (0, ny - 1)]
+            ref = -statistics.median(side) / math.log(10.0)
+        else:
+            ref = -(num / den) / math.log(10.0)      # log10 resistivity
         z += dz[k]
         worst = max(worst, abs(ref - logrho[k]))
         worstz = max(worstz, abs(z / 1e3 - bottoms[k]))
     ok = worst <= tol and worstz <= 1e-9
-    print('%s  T4.2 depth average of %s (%s, %d of %d layers laterally varying) vs %s: '
+    print('%s  T4.2 depth average (%s rule) of %s (%s, %d of %d layers laterally varying) vs %s: '
           'max |d log10 rho| %.2e, max |d bottom| %.1e km'
-          % ('PASS' if ok else 'FAIL', model.split('/')[-1], ptype, nvar, nz, prm, worst, worstz))
+          % ('PASS' if ok else 'FAIL', 'boundary' if boundary else 'volume', model.split('/')[-1], ptype, nvar, nz, prm, worst, worstz))
     return 0 if ok else 1
 
 

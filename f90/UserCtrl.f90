@@ -105,6 +105,7 @@ module UserCtrl
     character(80)       :: source_convention       ! 'auto' | output_convention preset | 'NATIVE'
     character(80)       :: primary_normalization   ! 'auto' | 'modem' | 'none'   (&forward)
     character(80)       :: primary_output          ! 'off' | 'modem' | 'global'
+    character(80)       :: average_rule            ! primary_model='average': 'boundary' | 'volume'
 
 	! Specify damping parameter for the inversion
 	real(8)             :: lambda
@@ -136,7 +137,7 @@ module UserCtrl
   ! Increment these when adding a new field to userdef_control
   ! These are used in Sub_MPI.f90 to pack/send/recieve the userdef_control
   ! package.
-  integer, parameter :: USER_CTRL_N_STRINGS = 41
+  integer, parameter :: USER_CTRL_N_STRINGS = 42
   integer, parameter :: USER_CTRL_N_INTEGERS = 2
   integer, parameter :: USER_CTRL_N_FLOAT_DOUBLES =  3
   integer, parameter :: USER_CTRL_N_LOGICALS = 4
@@ -211,6 +212,7 @@ Contains
     ctrl%source_convention = 'auto'
     ctrl%primary_normalization = 'auto'
     ctrl%primary_output = 'off'
+    ctrl%average_rule = 'boundary'
     ctrl%primary_surface_output = .false.
     ctrl%primary_qresponse_output = .false.
 
@@ -1419,17 +1421,18 @@ Contains
      integer :: iostat
      character (len=256) :: iomsg
 
-     character(len=80) :: primary_solver, source_convention, primary_output
+     character(len=80) :: primary_solver, source_convention, primary_output, average_rule
      logical :: primary_surface_output, primary_qresponse_output
 
      namelist /primary1d/ primary_solver, source_convention, primary_output, &
-                          primary_surface_output, primary_qresponse_output
+                          primary_surface_output, primary_qresponse_output, average_rule
 
      primary_solver = ctrl % primary_solver
      source_convention = ctrl % source_convention
      primary_output = ctrl % primary_output
      primary_surface_output = ctrl % primary_surface_output
      primary_qresponse_output = ctrl % primary_qresponse_output
+     average_rule = ctrl % average_rule
 
      read(nl_fid, nml=primary1d, iostat=iostat, iomsg=iomsg)
      if (iostat /= 0) then
@@ -1448,6 +1451,7 @@ Contains
      ctrl % primary_output = primary_output
      ctrl % primary_surface_output = primary_surface_output
      ctrl % primary_qresponse_output = primary_qresponse_output
+     ctrl % average_rule = average_rule
 
   end subroutine process_nml_section_primary1d
 
@@ -1464,6 +1468,8 @@ Contains
       write(nl_fid, *) '    primary_output = "off"         ! write the computed primary: "off" | "modem" | "global"'
       write(nl_fid, *) '    primary_surface_output = .false.    ! also write surface fields at cell centres'
       write(nl_fid, *) '    primary_qresponse_output = .false.  ! also write Q- and C-responses of the 1D model'
+      write(nl_fid, *) '    average_rule = "boundary"      ! 1D model for primary_model = "average", per earth layer:'
+      write(nl_fid, *) '                                   ! "boundary" (median over the side cells) | "volume" (volume mean)'
       write(nl_fid, *) '/'
 
   end subroutine gen_nml_section_primary1d

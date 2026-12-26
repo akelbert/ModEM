@@ -35,6 +35,8 @@ This revision changes the staging of the original design. The "long-term" goal (
   `initGlobalData` (`3D_MT/Main.f90`), and have `gen_nml_section_forward` write the
   build-appropriate default into the namelist template.
 - When the default is in effect: `primary_field = 'compute'`, and `primary_model = 'average'`.
+  (Amended 2026-12-26, see the notes: `'average'` takes the median over the side cells of each
+  layer by default; the volume mean of §6.3 is `average_rule = 'volume'`.)
   `-F`/`-I` command lines carry no 1D model, so the depth-averaged σ₁ᴅ (§6.3) is a
   **prerequisite** for default-on. Default-on cannot be switched on until §6.3 is implemented.
 - **Scope of default-on: MT transmitters only.** Today `USE_SFF` forces *every*

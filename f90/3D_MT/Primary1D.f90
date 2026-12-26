@@ -41,8 +41,14 @@
 ! centre; use b: external_source_file, unmodified), the solve on the ModEM
 ! grid's global view (setup_global_grid), and the fill of eAllPrimary and
 ! sigmaPrimary. Step 4: the depth-averaged model (primary_model = 'average',
-! primary1d_average_model): the volume-weighted mean of log conductivity of
-! the 3D model in each earth layer, which then takes the .rho route.
+! primary1d_average_model), which then takes the .rho route. In each earth
+! layer, &primary1d average_rule = 'boundary' (default) takes the median of
+! log conductivity over the side cells of the 3D model, 'volume' the
+! volume-weighted mean. The SFF sets the secondary field to zero on the
+! sides, which is exact only where the model there is the layered model, so
+! the side cells are what the layered model should match. Every run with the
+! internal primary prints a report on that match (primary1d_boundary_report):
+! the expected error at the sides, per period, and the user's options.
 ! *****************************************************************************
 module Primary1D
 
@@ -90,6 +96,7 @@ module Primary1D
      real(kind=prec)    :: fake_center_lat   = 0.0d0
      real(kind=prec)    :: fake_center_lon   = 0.0d0
      logical            :: average_model     = .false.  ! primary_model = 'average'
+     character(len=12)  :: average_rule      = 'boundary' ! 'boundary' (side median) | 'volume'
      character(len=256) :: model_file        = ''   ! layered 1D model (.prm or .rho); '' if average
      character(len=256) :: source_file       = ''   ! arbitrary source (.prm); empty = MT preset
   end type primary1d_cfg_t
@@ -142,6 +149,7 @@ contains
     c%surface_output    = ctrl%primary_surface_output
     c%qresponse_output  = ctrl%primary_qresponse_output
     c%average_model     = (lower(adjustl(ctrl%primary_model)) == 'average')
+    c%average_rule      = lower(adjustl(ctrl%average_rule))
     c%model_file        = ''
     if (.not. c%average_model .and. .not. is_none(ctrl%primary_model_file)) &
          c%model_file = adjustl(ctrl%primary_model_file)
@@ -152,6 +160,12 @@ contains
     case ('S1', 'S2')
     case default
        call errStop("&primary1d: primary_solver must be 'S1' or 'S2' (got '"//trim(c%solver)//"')")
+    end select
+    select case (trim(c%average_rule))
+    case ('boundary', 'volume')
+    case default
+       call errStop("&primary1d: average_rule must be 'boundary' or 'volume' (got '"// &
+                    trim(c%average_rule)//"')")
     end select
     select case (trim(c%normalization))
     case ('auto', 'modem', 'none')
@@ -200,6 +214,18 @@ contains
   end function primary1d_convention_name
 
   ! ***************************************************************************
+  ! * what the averaged layered model is, in words
+  function average_rule_text(rule) result(t)
+    character(*), intent(in) :: rule
+    character(len=96)        :: t
+    if (trim(rule) == 'volume') then
+       t = 'the volume mean of the 3D model''s log conductivity, per earth layer'
+    else
+       t = 'the median of the 3D model''s log conductivity over the side cells, per earth layer'
+    end if
+  end function average_rule_text
+
+  ! ***************************************************************************
   ! * run-time banner of the spherical build: which forward mode is in use.
   ! * Prints nothing in the Cartesian build.
   subroutine primary1d_banner(use_sff, primary_e_from_file, efile, bc_from_file)
@@ -216,8 +242,8 @@ contains
     else if (use_sff) then
        write(*,'(a)') '   secondary field formulation (SFF) with an internally computed 1D primary;'
        if (p1d_cfg%average_model) then
-          write(*,'(a)') '   layered model: the 3D model averaged over each earth layer (volume-weighted'
-          write(*,'(a)') '   mean of log conductivity).'
+          write(*,'(a)') '   layered model: '//trim(average_rule_text(p1d_cfg%average_rule))// &
+                         ' (average_rule='''//trim(p1d_cfg%average_rule)//''').'
        else
           write(*,'(a)') '   layered model '//trim(p1d_cfg%model_file)//'.'
        end if
@@ -870,27 +896,41 @@ contains
 
   ! ***************************************************************************
   ! * primary_model = 'average': the depth-averaged 1D model of the 3D model
-  ! * sigma (design 6.3): in each earth layer, the volume-weighted mean of the
-  ! * natural log of the conductivity, i.e. the volume-weighted geometric mean
-  ! * of sigma. All cells of a layer have the same radial extent, so the volume
-  ! * weights are the cell areas, (lon width) x (sin lat_top - sin lat_bottom).
+  ! * sigma, one value of log conductivity per earth layer:
+  ! *  rule 'boundary' (default): the median over the side cells of the layer
+  ! *    (the outermost ring, i = 1, nx or j = 1, ny; unweighted). The SFF sets
+  ! *    the secondary field to zero on the sides, so the layered model should
+  ! *    match the model there; the median matches it exactly on as much of
+  ! *    the sides as possible, and is not pulled by the interior.
+  ! *  rule 'volume': the volume-weighted mean of the natural log of the
+  ! *    conductivity (design 6.3), i.e. the volume-weighted geometric mean of
+  ! *    sigma. All cells of a layer have the same radial extent, so the
+  ! *    volume weights are the cell areas, (lon width) x (sin lat_top -
+  ! *    sin lat_bottom).
   ! * The air is not averaged (its value is kept). The result avg is laterally
   ! * uniform, on the grid of sigma, in sigma's paramType; a layer that is
   ! * already uniform keeps its value exactly (so 'average' of a layered model
-  ! * reproduces it bit for bit).
-  subroutine primary1d_average_model(grid, sigma, avg, verbose)
+  ! * reproduces it bit for bit, with either rule).
+  subroutine primary1d_average_model(grid, sigma, avg, verbose, rule)
 
     type(grid_t), target, intent(in)       :: grid
     type(modelParam_t), intent(in)         :: sigma
     type(modelParam_t), intent(inout)      :: avg
     logical, intent(in)                    :: verbose
+    character(*), intent(in), optional     :: rule
 
     type(rscalar)                          :: v0, vl, va
     character(len=80)                      :: ptype, ptype_ln
+    character(len=12)                      :: r
     real(kind=prec)                        :: vAir, mln, wsum, spread
-    real(kind=prec), allocatable           :: w(:,:)
-    integer                                :: i, j, k, nzE, nuni, istat
+    real(kind=prec), allocatable           :: w(:,:), b(:)
+    integer                                :: i, j, k, nzE, nuni, nb, istat
 
+    r = 'boundary'
+    if (present(rule)) r = rule
+    if (trim(r) /= 'boundary' .and. trim(r) /= 'volume') then
+       call errStop('primary1d_average_model: unknown rule '''//trim(r)//'''')
+    end if
     nzE = grid%nzEarth
     call getType_modelParam(sigma, ptype)
     call getValue_modelParam(sigma, ptype, v0, vAir)
@@ -913,7 +953,12 @@ contains
           va%v(:,:,k) = v0%v(1,1,k)
           nuni = nuni + 1
        else
-          mln = sum(w * vl%v(:,:,k)) / wsum
+          if (trim(r) == 'volume') then
+             mln = sum(w * vl%v(:,:,k)) / wsum
+          else
+             call side_cells(vl%v(:,:,k), b, nb)
+             mln = median_of(b(1:nb))
+          end if
           spread = max(spread, (maxval(vl%v(:,:,k)) - minval(vl%v(:,:,k)))/log(10.0d0))
           select case (trim(ptype))
           case ('LOGE')
@@ -930,15 +975,65 @@ contains
     call create_modelParam(grid, ptype, avg, va, vAir)
 
     if (verbose) then
-       write(*,'(a,i0,a,i0,a,f8.3,a)') ' Primary1D: depth-averaged model: ', nzE, ' earth layers, ', &
-            nzE-nuni, ' of them laterally varying (largest spread ', spread, ' in log10 sigma)'
+       write(*,'(a,i0,a,i0,a,f8.3,a)') ' Primary1D: depth-averaged model ('//trim(r)//' rule): ', nzE, &
+            ' earth layers, ', nzE-nuni, ' of them laterally varying (largest spread ', spread, &
+            ' in log10 sigma)'
     end if
     call deall_rscalar(v0)
     call deall_rscalar(vl)
     call deall_rscalar(va)
     deallocate(w, STAT=istat)
+    if (allocated(b)) deallocate(b, STAT=istat)
 
   end subroutine primary1d_average_model
+
+  ! ***************************************************************************
+  ! * the values of the side cells of one layer (the outermost ring of a
+  ! * nx x ny array, each cell once)
+  subroutine side_cells(a, b, nb)
+    real(kind=prec), intent(in)               :: a(:,:)
+    real(kind=prec), allocatable, intent(inout) :: b(:)
+    integer, intent(out)                      :: nb
+    integer                                   :: nx, ny, i, j
+    nx = size(a,1); ny = size(a,2)
+    if (allocated(b)) deallocate(b)
+    allocate(b(2*nx + 2*ny))
+    nb = 0
+    do j = 1,ny
+       do i = 1,nx
+          if (i == 1 .or. i == nx .or. j == 1 .or. j == ny) then
+             nb = nb + 1
+             b(nb) = a(i,j)
+          end if
+       end do
+    end do
+  end subroutine side_cells
+
+  ! ***************************************************************************
+  ! * the median of x (the mean of the two middle values for an even count)
+  function median_of(x) result(m)
+    real(kind=prec), intent(in) :: x(:)
+    real(kind=prec)             :: m, y(size(x)), t
+    integer                     :: n, i, j
+    n = size(x)
+    y = x
+    do i = 2,n                        ! insertion sort: n is the side count
+       t = y(i)
+       j = i - 1
+       do while (j >= 1)
+          if (y(j) <= t) exit
+          y(j+1) = y(j)
+          j = j - 1
+       end do
+       y(j+1) = t
+    end do
+    if (mod(n,2) == 1) then
+       m = y((n+1)/2)
+    else
+       m = 0.5d0*(y(n/2) + y(n/2+1))
+    end if
+  end function median_of
+
 
   ! ***************************************************************************
   ! * the layered 1D model of the primary, from primary_model_file:
@@ -954,10 +1049,11 @@ contains
   ! * Also returns the model as layer bottoms (km) and log10 resistivity, for
   ! * the diagnostic outputs. The surface must be at depth 0 (grid%oz = 0).
   ! * An empty model_file is primary_model = 'average': model3d (the 3D model)
-  ! * averaged over each earth layer (primary1d_average_model), which then takes
-  ! * the route of a laterally uniform ModEM model.
+  ! * averaged over each earth layer by rule ('boundary', the default, or
+  ! * 'volume'; primary1d_average_model), which then takes the route of a
+  ! * laterally uniform ModEM model.
   subroutine primary1d_build_model(grid, airLayers, model_file, ggrid, earth, sigmaPrimary, &
-                                   depths_km, logrho, verbose, model3d)
+                                   depths_km, logrho, verbose, model3d, rule)
 
     type(grid_t), target, intent(in)       :: grid
     type(airLayers_t), intent(in)          :: airLayers
@@ -968,6 +1064,7 @@ contains
     real(8), allocatable, intent(out)      :: depths_km(:), logrho(:)
     logical, intent(in)                    :: verbose
     type(modelParam_t), intent(in), optional :: model3d
+    character(*), intent(in), optional     :: rule
 
     type(global_modelParam_t)              :: gmodel
     type(grid_t), target                   :: g1
@@ -994,7 +1091,7 @@ contains
        if (.not. present(model3d)) then
           call errStop('Primary1D: primary_model = ''average'' needs the 3D model')
        end if
-       call primary1d_average_model(grid, model3d, m1, verbose)
+       call primary1d_average_model(grid, model3d, m1, verbose, rule)
        call uniform_model_to_1d(grid, m1, 'the depth-averaged 3D model', earth, sigmaPrimary, &
                                 depths_km, logrho)
        call deall_modelParam(m1)
@@ -1106,6 +1203,209 @@ contains
   end subroutine primary1d_build_model
 
   ! ***************************************************************************
+  ! * the plain-language report on the layered model of the primary (rank 0,
+  ! * with verbose). The SFF solves for E - E1D and sets it to zero on the
+  ! * sides of the domain; that is exact only where the model next to the
+  ! * sides is the layered model. For every side column (the outermost ring
+  ! * of cells, the column below as the layered model below the grid) the
+  ! * report compares the column's plane-wave 1D impedance with the layered
+  ! * model's, |Z(column)/Z(layered) - 1|: about the relative size of the
+  ! * secondary field that the zero side condition cuts off (cylinder test
+  ! * model, T4.7: 68 % predicted, 64-77 % measured; at 1000 s, where |C| is
+  ! * comparable to the domain, down to half the prediction). Per period it prints the
+  ! * largest value on each side, the share of side cells above 1 %, and the
+  ! * penetration depth |C| of the layered model; then the largest expected
+  ! * error, and the options. Flat-earth recursion; for the report only.
+  subroutine primary1d_boundary_report(grid, model3d, earth, periods, what, how)
+
+    type(grid_t), intent(in)               :: grid
+    type(modelParam_t), intent(in)         :: model3d
+    type(conf1d_t), intent(in)             :: earth
+    real(8), intent(in)                    :: periods(:)
+    character(*), intent(in)               :: what, how
+
+    type(rscalar)                          :: vl
+    character(len=80)                      :: ptype_ln
+    real(8), allocatable                   :: T(:), h(:), s1d(:), scol(:)
+    real(8)                                :: zs, zbot, ztop, zmid, omega, worst, tw, r, face(4), above
+    complex(8)                             :: zb, z1d, zc
+    integer                                :: nT, ip, i, j, k, il, nzA, nzE, nL, nside, nabove, f, fw, istat
+    integer                                :: step
+    character(len=5), parameter            :: fname(4) = (/'south','north','west ','east '/)
+    character(len=160)                     :: line
+
+    nzA = grid%nzAir
+    nzE = grid%nzEarth
+    nL  = size(earth%layer) - 1
+    zs  = grid%zEdge(nzA+1)
+    zbot = grid%zEdge(grid%nz+1) - zs
+
+    ! the distinct periods, in increasing order
+    allocate(T(size(periods)), STAT=istat)
+    nT = 0
+    do ip = 1,size(periods)
+       if (any(abs(T(1:nT) - periods(ip)) <= 1.0d-6*periods(ip))) cycle
+       nT = nT + 1
+       T(nT) = periods(ip)
+    end do
+    do i = 2,nT
+       tw = T(i); j = i - 1
+       do while (j >= 1)
+          if (T(j) <= tw) exit
+          T(j+1) = T(j); j = j - 1
+       end do
+       T(j+1) = tw
+    end do
+
+    ! the layered model on the grid's earth layers (layer of the midpoint)
+    allocate(h(nzE), s1d(nzE), scol(nzE), STAT=istat)
+    do k = 1,nzE
+       ztop = grid%zEdge(nzA+k)   - zs
+       h(k) = grid%zEdge(nzA+k+1) - zs - ztop
+       zmid = ztop + 0.5d0*h(k)
+       il = 1
+       do i = 1,nL
+          if (earth%layer(i) <= zmid) il = i
+       end do
+       s1d(k) = earth%sigma(il)
+    end do
+    ptype_ln = LOGE
+    call getValue_modelParam(model3d, ptype_ln, vl)
+
+    write(*,'(a)') ' Primary1D: about the layered model of the primary'
+    write(*,'(a)') '   It is '//trim(what)
+    write(*,'(a)') '   ('//trim(how)//').'
+    write(*,'(a)') '   The 3D solve is for the difference from its field, and that difference is set'
+    write(*,'(a)') '   to zero on the sides of the domain. This is exact only where the model next to'
+    write(*,'(a)') '   the sides is the layered model. Below, for each side, the largest mismatch of'
+    write(*,'(a)') '   a side column, |Z(column)/Z(layered) - 1| (plane-wave 1D impedances): an'
+    write(*,'(a)') '   estimate of the relative error of the field at that side (close at short'
+    write(*,'(a)') '   periods; up to about 2x too high when |C| nears the size of the domain). It'
+    write(*,'(a)') '   decays inward over about one penetration depth |C| of the layered model.'
+    write(*,'(a)') '   Not included: the field of structure inside the domain that reaches the sides,'
+    write(*,'(a)') '   which grows with period; keep the sides a few penetration depths from it.'
+    write(*,'(a)') '      period (s)   |C| (km)    south    north     west     east   side cells > 1%'
+
+    step = 1
+    if (nT > 12) step = (nT + 11)/12
+    worst = 0.0d0; tw = 0.0d0; fw = 1
+    do ip = 1,nT
+       omega = 2.0d0*PI/T(ip)
+       zb  = bottom_impedance(earth, zbot, omega)
+       z1d = column_impedance(s1d, h, zb, omega)
+       face = 0.0d0
+       nside = 0; nabove = 0
+       do j = 1,grid%ny
+          do i = 1,grid%nx
+             if (.not. (i == 1 .or. i == grid%nx .or. j == 1 .or. j == grid%ny)) cycle
+             scol = exp(vl%v(i,j,1:nzE))
+             zc = column_impedance(scol, h, zb, omega)
+             r = abs(zc/z1d - 1.0d0)
+             nside = nside + 1
+             if (r > 0.01d0) nabove = nabove + 1
+             if (i == 1)        face(1) = max(face(1), r)
+             if (i == grid%nx)  face(2) = max(face(2), r)
+             if (j == 1)        face(3) = max(face(3), r)
+             if (j == grid%ny)  face(4) = max(face(4), r)
+          end do
+       end do
+       do f = 1,4
+          if (face(f) > worst) then
+             worst = face(f); tw = T(ip); fw = f
+          end if
+       end do
+       above = 100.0d0*nabove/max(1,nside)
+       if (mod(ip-1, step) == 0 .or. ip == nT) then
+          write(line,'(4x,es12.4,f11.1,4(f8.1,a),i11,a)') T(ip), abs(z1d)/(omega*MU_0)/1.0d3, &
+               (100.0d0*face(f),'%', f=1,4), nint(above), '%'
+          write(*,'(a)') trim(line)
+       end if
+    end do
+    if (step > 1) write(*,'(a,i0,a)') '      (every ', step, '-th period shown, and the last)'
+
+    if (worst <= 0.01d0) then
+       write(*,'(a)') '   Expected error from the sides: below 1 % at every period; the layered model'
+       write(*,'(a)') '   matches the model next to the sides.'
+    else
+       write(line,'(a,f6.1,a,es10.3,a)') '   Largest expected error at the sides: ', 100.0d0*worst, &
+            ' % (', tw, ' s, '//trim(fname(fw))//' side).'
+       write(*,'(a)') trim(line)
+       if (worst > 0.05d0) then
+          write(*,'(a)') '   WARNING: data at sites within about one penetration depth of that side are'
+          write(*,'(a)') '   affected at this level; sites farther in, much less.'
+       end if
+    end if
+    write(*,'(a)') '   Options (&forward primary_model, primary_model_file; &primary1d average_rule):'
+    write(*,'(a)') '     primary_model=''average'', average_rule=''boundary'': per layer, the median over'
+    write(*,'(a)') '       the side cells (the default; best when the sides are mostly uniform)'
+    write(*,'(a)') '     primary_model=''average'', average_rule=''volume'': per layer, the volume mean'
+    write(*,'(a)') '     primary_model=''file'': a layered model of your own (global1d .prm, or a'
+    write(*,'(a)') '       laterally uniform ModEM model on this grid)'
+    write(*,'(a)') '   Structure that crosses the sides (a contact, a coastline) is not matched by any'
+    write(*,'(a)') '   layered model: keep sites well inside (more padding), or nest the model in a'
+    write(*,'(a)') '   larger one (nested boundary conditions).'
+
+    call deall_rscalar(vl)
+    deallocate(T, h, s1d, scol, STAT=istat)
+
+  end subroutine primary1d_boundary_report
+
+  ! ***************************************************************************
+  ! * plane-wave impedance of the layered model at depth zbot (m below the
+  ! * surface): the layers below zbot over the core; flat earth
+  function bottom_impedance(earth, zbot, omega) result(z)
+    type(conf1d_t), intent(in) :: earth
+    real(8), intent(in)        :: zbot, omega
+    complex(8)                 :: z
+    integer                    :: nL, i
+    real(8)                    :: top, h
+    nL = size(earth%layer) - 1
+    z = intrinsic_impedance(earth%sigma(nL+1), omega)
+    do i = nL,1,-1
+       if (earth%layer(i+1) <= zbot) exit
+       top = max(earth%layer(i), zbot)
+       h = earth%layer(i+1) - top
+       z = layer_up(z, earth%sigma(i), h, omega)
+    end do
+  end function bottom_impedance
+
+  ! * plane-wave impedance at the top of the layers sigma(1:n), thicknesses
+  ! * h(1:n), over a base of impedance zb
+  function column_impedance(sigma, h, zb, omega) result(z)
+    real(8), intent(in)    :: sigma(:), h(:), omega
+    complex(8), intent(in) :: zb
+    complex(8)             :: z
+    integer                :: k
+    z = zb
+    do k = size(sigma),1,-1
+       z = layer_up(z, sigma(k), h(k), omega)
+    end do
+  end function column_impedance
+
+  function intrinsic_impedance(sigma, omega) result(z)
+    real(8), intent(in) :: sigma, omega
+    complex(8)          :: z
+    z = dcmplx(0.0d0, omega*MU_0) / sqrt(dcmplx(0.0d0, omega*MU_0*sigma))
+  end function intrinsic_impedance
+
+  ! * the impedance at the top of a layer (sigma, thickness h) over zb;
+  ! * tanh(kh) as (1-t)/(1+t), t = exp(-2kh), which cannot overflow
+  function layer_up(zb, sigma, h, omega) result(z)
+    complex(8), intent(in) :: zb
+    real(8), intent(in)    :: sigma, h, omega
+    complex(8)             :: z, k, zeta, t, th
+    k    = sqrt(dcmplx(0.0d0, omega*MU_0*sigma))
+    zeta = dcmplx(0.0d0, omega*MU_0) / k
+    if (real(k)*h > 300.0d0) then
+       th = (1.0d0, 0.0d0)
+    else
+       t  = exp(-2.0d0*k*h)
+       th = (1.0d0 - t)/(1.0d0 + t)
+    end if
+    z = zeta * (zb + zeta*th) / (zeta + zb*th)
+  end function layer_up
+
+  ! ***************************************************************************
   ! * the internal 1D primary of the SFF: fills sigmaPrimary (the layered model
   ! * on the grid) and eAllPrimary(iTx)%pol(iMode) (the primary E on the edges
   ! * of the ModEM grid) for every transmitter of txDict.
@@ -1152,6 +1452,8 @@ contains
     type(primary1d_cfg_t)                  :: dcfg
     character(len=256)                     :: layered_for_diag
     character(len=300)                     :: msg
+    character(len=300)                     :: what
+    character(len=80)                      :: how
 
     if (.not. primary1D_available()) call errStop(trim(primary1d_cartesian_message()))
     if (.not. associated(txDict)) call errStop('Primary1D: no transmitters (read the data file first)')
@@ -1173,7 +1475,7 @@ contains
     ! the global view of the ModEM grid, and the layered model
     call setup_global_grid(grid, ggrid)
     call primary1d_build_model(grid, airLayers, model_file, ggrid, earth, sigmaPrimary, &
-                               depths_km, logrho, verbose, model3d)
+                               depths_km, logrho, verbose, model3d, cfg%average_rule)
 
     ! ---- the source coefficients per transmitter and mode
     allocate(Tsolve(nTx), STAT=istat)
@@ -1266,6 +1568,18 @@ contains
        else
           write(*,'(a)') ' Primary1D: normalization ''none'': the field is not rescaled'
        end if
+    end if
+
+    ! ---- what the layered model is, and how well it matches the sides
+    if (verbose .and. present(model3d)) then
+       if (len_trim(model_file) == 0) then
+          what = average_rule_text(cfg%average_rule)
+          how  = 'primary_model=''average'', average_rule='''//trim(cfg%average_rule)//''''
+       else
+          what = 'the file '//trim(model_file)
+          how  = 'primary_model=''file'''
+       end if
+       call primary1d_boundary_report(grid, model3d, earth, Tsolve, trim(what), trim(how))
     end if
 
     ! ---- solve and fill
