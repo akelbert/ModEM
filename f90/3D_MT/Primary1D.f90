@@ -32,10 +32,15 @@
 ! The module is compiled in both builds. Only the spherical build
 ! (BUILD_SPHERICAL) has the solvers; there primary1D_available() is true.
 !
-! Step 2 (this version) provides the configuration, the run-time banner, an
-! FWD1D-equivalent driver (primary1d_run_fwd1d, for testing against FWD1D) and
-! the remap of a native solver field into ModEM's MT layout
-! (primary1d_native_to_modem). It does not yet feed the SFF; that is Step 3.
+! Step 2 provided the configuration, the run-time banner, an FWD1D-equivalent
+! driver (primary1d_run_fwd1d, for testing against FWD1D) and the remap of a
+! native solver field into ModEM's MT layout (primary1d_native_to_modem).
+! Step 3 (this version) computes the primary for the SFF (primary1d_compute):
+! the layered model from primary_model_file (a global1d .prm, or a laterally
+! uniform ModEM .rho), the source (use a: the MT preset rotated to the region
+! centre; use b: external_source_file, unmodified), the solve on the ModEM
+! grid's global view (setup_global_grid), and the fill of eAllPrimary and
+! sigmaPrimary. The depth-averaged model (primary_model='average') is Step 4.
 ! *****************************************************************************
 module Primary1D
 
@@ -45,10 +50,19 @@ module Primary1D
   use UserCtrl,  only: userdef_control
   use GridDef
   use GridCalc,  only: gridCoords
+  use ModelSpace, only: modelParam_t
+  use SolnSpace,  only: solnVectorMTX_t
 #ifdef BUILD_SPHERICAL
+  use GridCalc,  only: setup_global_grid
+  use ModelSpace, only: create_modelParam, getValue_modelParam, getType_modelParam, &
+                        read_modelParam, deall_modelParam, LOGE, LINEAR
+  use SolnSpace,  only: create_solnVectorMTX, create_solnVector
+  use transmitters, only: txDict
+  use sg_scalar,  only: rscalar, create_rscalar, deall_rscalar
   use sg_vector
   use sg_spherical, only: coordFlip, GC_KELBERT2006, GC_MODEM_MT
-  use field1d,      only: conf1d_t, fwd1d_timer, sourceField1d, surfaceField1d, qResponse1d
+  use field1d,      only: conf1d_t, fwd1d_timer, sourceField1d, surfaceField1d, qResponse1d, &
+                          legendre_deallocate_at_nodes, legendre_deallocate_at_edges
   use field1d_s2,   only: sourceField1d_s2, surfaceField1d_s2, qResponse1d_s2
   use output_convention
   use GlobalModelSpace, only: global_modelParam_t     => modelParam_t, &
@@ -83,11 +97,18 @@ module Primary1D
   public :: primary1D_available
   public :: primary1d_configure, primary1d_banner
   public :: primary1d_convention_name
+  public :: primary1d_compute, primary1d_esoln_name, primary1d_cartesian_message
 #ifdef BUILD_SPHERICAL
   public :: primary1d_run_fwd1d
   public :: primary1d_native_to_modem
   public :: primary1d_resolve_conventions
+  public :: primary1d_region_centre, primary1d_preset_coeffs
+  public :: primary1d_write_source_prm, primary1d_build_model
 #endif
+
+  ! base name of the files that the internal primary writes (primary_output,
+  ! primary_surface_output, primary_qresponse_output)
+  character(len=*), parameter, public :: PRIMARY1D_OUTPUT_BASE = 'Primary1D'
 
 contains
 
@@ -188,8 +209,8 @@ contains
        write(*,'(a)') '   secondary field formulation (SFF) with the primary E-field read from'
        write(*,'(a)') '   '//trim(efile)//'; it is used as given (no rotation, no rescale).'
     else if (use_sff) then
-       write(*,'(a)') '   secondary field formulation (SFF) with an internally computed 1D primary'
-       write(*,'(a)') '   (in development: not yet available).'
+       write(*,'(a)') '   secondary field formulation (SFF) with an internally computed 1D primary;'
+       write(*,'(a)') '   layered model '//trim(p1d_cfg%model_file)//'.'
     else if (bc_from_file) then
        write(*,'(a)') '   boundary conditions from a file (nested or RHS); no SFF.'
     else
@@ -213,6 +234,41 @@ contains
     end if
 
   end subroutine primary1d_banner
+
+  ! ***************************************************************************
+  ! * the error for an internal-primary request in the Cartesian build
+  ! * (design section 6.11)
+  function primary1d_cartesian_message() result(msg)
+    character(len=400) :: msg
+    msg = 'Internal 1D primary-field computation from a spherical-harmonic source is only '// &
+          'available in the spherical build (Mod3DMT_*_SPH). This is a Cartesian build. '// &
+          'Supply a precomputed primary field (-E ... rFile_EMsoln1D ..., or primary_field = ''file'' '// &
+          'in &forward), or rebuild with -DBUILD_SPHERICAL=ON.'
+  end function primary1d_cartesian_message
+
+  ! ***************************************************************************
+  ! * file name of the primary_output = 'modem' dump of eAllPrimary
+  function primary1d_esoln_name(cfg) result(fname)
+    type(primary1d_cfg_t), intent(in) :: cfg
+    character(len=200)                :: fname
+    fname = PRIMARY1D_OUTPUT_BASE//'.'//trim(lower(cfg%solver))//'.'// &
+            trim(primary1d_convention_name(cfg))//'.esoln'
+  end function primary1d_esoln_name
+
+#ifndef BUILD_SPHERICAL
+  ! ***************************************************************************
+  ! * Cartesian build: the internal primary is not available (design 6.11)
+  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose)
+    type(primary1d_cfg_t), intent(in)      :: cfg
+    type(grid_t), target, intent(in)       :: grid
+    type(airLayers_t), intent(in)          :: airLayers
+    character(*), intent(in)               :: model_file
+    type(modelParam_t), intent(inout)      :: sigmaPrimary
+    type(solnVectorMTX_t), intent(inout)   :: eAllPrimary
+    logical, intent(in)                    :: verbose
+    call errStop(trim(primary1d_cartesian_message()))
+  end subroutine primary1d_compute
+#endif
 
 #ifdef BUILD_SPHERICAL
   ! ***************************************************************************
@@ -623,6 +679,547 @@ contains
     call deall_cvector(tmp)
 
   end subroutine primary1d_native_to_modem
+
+  ! ***************************************************************************
+  ! * Step 3: the internal primary for the SFF
+  ! ***************************************************************************
+
+  ! ***************************************************************************
+  ! * centre of the region of a global-layout grid: the colatitude and
+  ! * longitude (radians) of the midpoints of its theta and phi edge ranges
+  subroutine primary1d_region_centre(ggrid, theta0, phi0)
+    type(grid_t), intent(in) :: ggrid
+    real(8), intent(out)     :: theta0, phi0
+    theta0 = 0.5d0*(ggrid%th(1) + ggrid%th(ggrid%ny+1))
+    phi0   = 0.5d0*(ggrid%ph(1) + ggrid%ph(ggrid%nx+1))
+  end subroutine primary1d_region_centre
+
+  ! ***************************************************************************
+  ! * the MT preset (use a, design section 0.5): two l=1 modes rotated exactly
+  ! * to the region centre (theta0, phi0). Mode 1 is a uniform inducing field
+  ! * along local north at the centre, mode 2 along local west, with the same
+  ! * amplitude. A uniform field along the unit vector n (Earth-centred, z on
+  ! * the rotation axis) has c(1,0) = n_z, c(1,+1) = (-n_x + i n_y)/sqrt(2),
+  ! * c(1,-1) = (n_x + i n_y)/sqrt(2) in the fully normalized Condon-Shortley
+  ! * basis of EGBERTKELBERT2012[_MODEM]. At (90, 90) deg this is global1d's
+  ! * MTsource.3per.prm with mode 2 at -+1/sqrt(2) instead of -+1/2.
+  ! * coeff(:,imode) is in the solvers' order (0,0), (1,0), (1,1), (1,-1).
+  subroutine primary1d_preset_coeffs(theta0, phi0, coeff)
+    real(8), intent(in)     :: theta0, phi0
+    complex(8), intent(out) :: coeff(4,2)
+    real(8)                 :: n(3,2), s2
+    integer                 :: imode
+    s2 = sqrt(2.0d0)
+    n(:,1) = (/ -cos(theta0)*cos(phi0), -cos(theta0)*sin(phi0), sin(theta0) /)  ! local north
+    n(:,2) = (/  sin(phi0),             -cos(phi0),             0.0d0       /)  ! local west
+    do imode = 1,2
+       coeff(1,imode) = (0.0d0, 0.0d0)
+       coeff(2,imode) = dcmplx(n(3,imode), 0.0d0)
+       coeff(3,imode) = dcmplx(-n(1,imode), n(2,imode)) / s2
+       coeff(4,imode) = dcmplx( n(1,imode), n(2,imode)) / s2
+    end do
+  end subroutine primary1d_preset_coeffs
+
+  ! ***************************************************************************
+  ! * write a source in global1d's .prm format (periods outer, modes inner,
+  ! * periods in seconds), with full double precision so that it reads back
+  ! * exactly. coeff(icoeff, imode, iper) in the solvers' order.
+  subroutine primary1d_write_source_prm(fname, periods, coeff, comment)
+    character(*), intent(in) :: fname, comment
+    real(8), intent(in)      :: periods(:)
+    complex(8), intent(in)   :: coeff(:,:,:)
+    integer                  :: lmax, nper, nmodes, iper, imode, l, m, idx, ios, sgn
+
+    lmax   = nint(sqrt(real(size(coeff,1),8))) - 1
+    nmodes = size(coeff,2)
+    nper   = size(coeff,3)
+    open(ioWRITE, file=fname, status='unknown', form='formatted', iostat=ios)
+    if (ios /= 0) call errStop('primary1d_write_source_prm: could not open '//trim(fname))
+    write(ioWRITE,'(a,i0,a,i0,a,i0)') 'Format: harmonic periods ', nper, ' modes ', nmodes, ' degree ', lmax
+    do iper = 1,nper
+       do imode = 1,nmodes
+          write(ioWRITE,'(a)') ''
+          write(ioWRITE,'(a,i0,a,es24.16,a,i0)') 'linear degree ', lmax, ' period ', periods(iper), &
+                                                ' secs mode ', imode
+          write(ioWRITE,'(a)') 'l'//achar(9)//'m'//achar(9)//'real'//achar(9)//'imag'//achar(9)// &
+                               'min'//achar(9)//'max'
+          write(ioWRITE,'(i0,1x,i0,2(1x,es24.16),a)') 0, 0, real(coeff(1,imode,iper)), &
+                                                     aimag(coeff(1,imode,iper)), '  -1.0  1.0  const'
+          idx = 1
+          do l = 1,lmax
+             do m = 0,l
+                do sgn = 1,-1,-2
+                   if (m == 0 .and. sgn == -1) cycle
+                   idx = idx + 1
+                   write(ioWRITE,'(i0,1x,i0,2(1x,es24.16),a)') l, sgn*m, real(coeff(idx,imode,iper)), &
+                        aimag(coeff(idx,imode,iper)), '  -1.0  1.0  const'
+                end do
+             end do
+          end do
+       end do
+    end do
+    close(ioWRITE)
+    if (len_trim(comment) > 0) write(*,*) trim(comment)//' '//trim(fname)
+  end subroutine primary1d_write_source_prm
+
+  ! ***************************************************************************
+  ! * write a layered 1D model in global1d's .prm format (layer bottom depths
+  ! * in km, log10 resistivity), full double precision
+  subroutine write_layered_prm(fname, depths_km, logrho)
+    character(*), intent(in) :: fname
+    real(8), intent(in)      :: depths_km(:), logrho(:)
+    integer                  :: i, ios
+    open(ioWRITE, file=fname, status='unknown', form='formatted', iostat=ios)
+    if (ios /= 0) call errStop('write_layered_prm: could not open '//trim(fname))
+    write(ioWRITE,'(a,i0,a)') 'Format: harmonic layers ', size(depths_km), ' degree 0'
+    do i = 1,size(depths_km)
+       write(ioWRITE,'(a)') ''
+       write(ioWRITE,'(a,es24.16)') 'log degree 0 layer ', depths_km(i)
+       write(ioWRITE,'(a)') 'l'//achar(9)//'m'//achar(9)//'value'//achar(9)//'min'//achar(9)//'max'
+       write(ioWRITE,'(a,es24.16,a)') '0 0 ', logrho(i), '  -1.0  1.0  const'
+    end do
+    close(ioWRITE)
+  end subroutine write_layered_prm
+
+  ! ***************************************************************************
+  ! * true if the file is in global1d's .prm format (first line 'Format:')
+  logical function is_global_prm(fname)
+    character(*), intent(in) :: fname
+    character(len=256)       :: line
+    integer                  :: iu, ios
+    open(newunit=iu, file=fname, status='old', action='read', form='formatted', iostat=ios)
+    if (ios /= 0) call errStop('Primary1D: cannot open the layered model file '//trim(fname))
+    line = ''
+    do
+       read(iu,'(a)',iostat=ios) line
+       if (ios /= 0) exit
+       if (len_trim(line) > 0) exit
+    end do
+    close(iu)
+    is_global_prm = (index(adjustl(line),'Format:') == 1)
+  end function is_global_prm
+
+  ! ***************************************************************************
+  ! * the layered 1D model of the primary, from primary_model_file:
+  ! *  - a global1d .prm (layer bottom depths in km, log10 resistivity): the
+  ! *    model as given drives the 1D solver, as in FWD1D. sigmaPrimary is its
+  ! *    projection on the ModEM grid; every layer interface above the grid
+  ! *    bottom must lie on a grid depth (1 m tolerance), so that the
+  ! *    projection is exact, and the core must not start above the bottom;
+  ! *  - a ModEM model file (.rho etc.), laterally uniform, on the same grid as
+  ! *    the 3D model: sigmaPrimary is the model as read; the 1D model has one
+  ! *    layer per earth layer of the grid, and the core (1e5 S/m, as in FWD1D)
+  ! *    starts at the grid bottom -- global1d's own .rho -> .prm convention.
+  ! * Also returns the model as layer bottoms (km) and log10 resistivity, for
+  ! * the diagnostic outputs. The surface must be at depth 0 (grid%oz = 0).
+  subroutine primary1d_build_model(grid, airLayers, model_file, ggrid, earth, sigmaPrimary, &
+                                   depths_km, logrho, verbose)
+
+    type(grid_t), target, intent(in)       :: grid
+    type(airLayers_t), intent(in)          :: airLayers
+    character(*), intent(in)               :: model_file
+    type(grid_t), intent(in)               :: ggrid
+    type(conf1d_t), intent(inout)          :: earth
+    type(modelParam_t), intent(inout)      :: sigmaPrimary
+    real(8), allocatable, intent(out)      :: depths_km(:), logrho(:)
+    logical, intent(in)                    :: verbose
+
+    type(global_modelParam_t)              :: gmodel
+    type(grid_t), target                   :: g1
+    type(airLayers_t)                      :: air1
+    type(modelParam_t)                     :: m1
+    type(rscalar)                          :: v, v1, vs
+    character(len=80)                      :: ptype
+    real(kind=prec)                        :: vAir, ztop, zbot, zmid, zs, zbot_grid, d, ref
+    real(kind=prec), parameter             :: TOL_M = 1.0d0
+    integer                                :: nL, i, k, il, nzA, nzE, istat
+    character(len=300)                     :: msg
+
+    if (abs(grid%oz) > 0.0d0) then
+       call errStop('Primary1D: the model''s z origin must be 0 (the surface at the Earth radius)')
+    end if
+    nzA = grid%nzAir
+    nzE = grid%nzEarth
+    zs  = grid%zEdge(nzA+1)
+    zbot_grid = grid%zEdge(grid%nz+1) - zs
+
+    if (is_global_prm(model_file)) then
+       ! ---- global1d layered .prm: as FWD1D reads it
+       call global_read_modelParam(gmodel, model_file)
+       if (gmodel%nL /= gmodel%nc) then
+          call errStop('Primary1D: the layered model file is not layered 1D: '//trim(model_file))
+       end if
+       nL = gmodel%nL
+       allocate(depths_km(nL), logrho(nL), STAT=istat)
+       do i = 1,nL
+          depths_km(i) = gmodel%L(i)%depth
+       end do
+       call global_getParamValues(gmodel, logrho)
+       call global_deall_modelParam(gmodel)
+
+       allocate(earth%layer(nL+1), earth%sigma(nL+1), STAT=istat)
+       earth%layer(1) = 0.0d0
+       earth%layer(2:nL+1) = 1.0e3 * depths_km(1:nL)
+       earth%sigma(1:nL) = 10.0**( -logrho(1:nL) )
+       earth%sigma(nL+1) = 10.0**( 5.0 ) ! core conductivity
+
+       if (zbot_grid > earth%layer(nL+1) + TOL_M) then
+          write(msg,'(a,f12.4,a,f12.4,a)') 'Primary1D: the layered model ends (core at ', &
+               earth%layer(nL+1)/1.0d3,' km) above the bottom of the grid (', zbot_grid/1.0d3, ' km)'
+          call errStop(trim(msg))
+       end if
+       ! sigmaPrimary: the model on the grid's earth layers
+       call create_rscalar(grid, v, CELL_EARTH)
+       do k = 1,nzE
+          ztop = grid%zEdge(nzA+k)   - zs
+          zbot = grid%zEdge(nzA+k+1) - zs
+          do i = 2,nL
+             d = earth%layer(i)
+             if (d > ztop + TOL_M .and. d < zbot - TOL_M) then
+                write(msg,'(a,f14.6,a,i0,a,f14.6,a,f14.6,a)') 'Primary1D: a layer interface (', &
+                     d/1.0d3,' km) lies inside grid layer ',k,' (',ztop/1.0d3,' - ',zbot/1.0d3, &
+                     ' km); put the interfaces of the layered model on grid depths'
+                call errStop(trim(msg))
+             end if
+          end do
+          zmid = 0.5d0*(ztop + zbot)
+          il = 1
+          do i = 1,nL
+             if (earth%layer(i) <= zmid) il = i
+          end do
+          v%v(:,:,k) = log(earth%sigma(il))
+       end do
+       ptype = LOGE
+       call create_modelParam(grid, ptype, sigmaPrimary, v)
+       call deall_rscalar(v)
+       if (verbose) then
+          write(*,'(a,i0,a,f10.3,a)') ' Primary1D: layered model (global1d .prm), ', nL, &
+               ' layers; core at ', earth%layer(nL+1)/1.0d3, ' km'
+       end if
+    else
+       ! ---- a ModEM model file on the same grid, laterally uniform. Read it
+       ! with a deep copy of the air-layer settings (read_modelParam resets
+       ! the Dz pointer of the structure it is given).
+       air1%method    = airLayers%method
+       air1%Nz        = airLayers%Nz
+       air1%MaxHeight = airLayers%MaxHeight
+       air1%MinTopDz  = airLayers%MinTopDz
+       air1%alpha     = airLayers%alpha
+       air1%allocated = .false.
+       nullify(air1%Dz)
+       if (airLayers%allocated .and. index(airLayers%method,'read from file') > 0) then
+          allocate(air1%Dz(size(airLayers%Dz)), STAT=istat)
+          air1%Dz = airLayers%Dz
+          air1%allocated = .true.
+       end if
+       call read_modelParam(g1, air1, m1, model_file)
+
+       if (g1%nx /= grid%nx .or. g1%ny /= grid%ny .or. g1%nzEarth /= nzE) then
+          call errStop('Primary1D: the layered model file is not on the grid of the 3D model: '// &
+                       trim(model_file))
+       end if
+       ref = max(maxval(abs(grid%dx)), maxval(abs(grid%dy)))
+       if (maxval(abs(g1%dx - grid%dx)) > 1.0d-6*ref .or. maxval(abs(g1%dy - grid%dy)) > 1.0d-6*ref .or. &
+           maxval(abs(g1%dz(g1%nzAir+1:g1%nz) - grid%dz(nzA+1:grid%nz))) > 1.0d-6*maxval(grid%dz) .or. &
+           abs(g1%ox - grid%ox) > 1.0d-6*max(1.0d0,abs(grid%ox)) .or. &
+           abs(g1%oy - grid%oy) > 1.0d-6*max(1.0d0,abs(grid%oy))) then
+          call errStop('Primary1D: the layered model file is not on the grid of the 3D model: '// &
+                       trim(model_file))
+       end if
+
+       call getType_modelParam(m1, ptype)
+       call getValue_modelParam(m1, ptype, v1, vAir)
+       do k = 1,nzE
+          ref = max(1.0d0, abs(v1%v(1,1,k)))
+          if (maxval(abs(v1%v(:,:,k) - v1%v(1,1,k))) > 1.0d-12*ref) then
+             write(msg,'(a,i0,a)') 'Primary1D: the layered model file is not laterally uniform (earth layer ', &
+                  k,'): '//trim(model_file)//' -- the depth-averaged model is primary_model = ''average'''
+             call errStop(trim(msg))
+          end if
+       end do
+       call create_rscalar(grid, v, CELL_EARTH)
+       v%v = v1%v
+       call create_modelParam(grid, ptype, sigmaPrimary, v, vAir)
+       call deall_rscalar(v)
+
+       ptype = LINEAR
+       call getValue_modelParam(m1, ptype, vs)
+       nL = nzE
+       allocate(depths_km(nL), logrho(nL), STAT=istat)
+       allocate(earth%layer(nL+1), earth%sigma(nL+1), STAT=istat)
+       earth%layer(1) = 0.0d0
+       do k = 1,nL
+          earth%layer(k+1) = grid%zEdge(nzA+k+1) - zs
+          earth%sigma(k)   = vs%v(1,1,k)
+          depths_km(k)     = earth%layer(k+1)/1.0d3
+          logrho(k)        = -log10(earth%sigma(k))
+       end do
+       earth%sigma(nL+1) = 10.0**( 5.0 ) ! core conductivity, at the grid bottom
+
+       call deall_rscalar(v1)
+       call deall_rscalar(vs)
+       call deall_modelParam(m1)
+       call deall_grid(g1)
+       if (air1%allocated) deallocate(air1%Dz, STAT=istat)
+       if (verbose) then
+          write(*,'(a,i0,a,f10.3,a)') ' Primary1D: layered model (laterally uniform ModEM model), ', nL, &
+               ' layers; core at the grid bottom, ', earth%layer(nL+1)/1.0d3, ' km'
+       end if
+    end if
+
+    ! earth radius and domain top radius (in metres); the same literals as FWD1D
+    earth%r0  = 6371.0e3
+    earth%rmax= 1.0e3 * ggrid%r(1)
+    earth%tol = 1.e-9
+    earth%tau = 0.0e0
+    earth%allocated = .true.
+
+  end subroutine primary1d_build_model
+
+  ! ***************************************************************************
+  ! * the internal 1D primary of the SFF: fills sigmaPrimary (the layered model
+  ! * on the grid) and eAllPrimary(iTx)%pol(iMode) (the primary E on the edges
+  ! * of the ModEM grid) for every transmitter of txDict.
+  ! *  use (a), no external_source_file: the MT preset rotated to the region
+  ! *    centre; every transmitter must have 2 polarizations. The coefficients
+  ! *    are defined in the EGBERTKELBERT2012 basis.
+  ! *  use (b), external_source_file: its coefficients as read (no rotation,
+  ! *    no rescale), in source_convention; its periods must include every
+  ! *    transmitter's period (rel 1e-6) with nPol modes each.
+  ! * The field is put in ModEM's bookkeeping (EGBERTKELBERT2012: e^{-iwt},
+  ! * latitude S->N, z down) in both uses; the 1/(i w mu0 G) rescale is applied
+  ! * when primary_normalization resolves to 'modem' (the 'auto' default for
+  ! * use a). With verbose, logs the choices and writes the outputs that
+  ! * primary_surface_output, primary_qresponse_output and primary_output =
+  ! * 'global' ask for (through primary1d_run_fwd1d, on the same model, source
+  ! * and grid); primary_output = 'modem' (the eAllPrimary dump) is written by
+  ! * the caller (primary1d_esoln_name).
+  subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose)
+
+    type(primary1d_cfg_t), intent(in)      :: cfg
+    type(grid_t), target, intent(in)       :: grid
+    type(airLayers_t), intent(in)          :: airLayers
+    character(*), intent(in)               :: model_file
+    type(modelParam_t), intent(inout)      :: sigmaPrimary
+    type(solnVectorMTX_t), intent(inout)   :: eAllPrimary
+    logical, intent(in)                    :: verbose
+
+    type(grid_t), target                   :: ggrid, ggrid_out
+    type(conf1d_t)                         :: earth
+    type(output_convention_t)              :: native, target_conv
+    type(global_modelParam_t)              :: source, source_imag
+    type(cvector)                          :: h1d, e1d, eMT
+    character(len=12)                      :: eff_radial
+    character(len=24)                      :: conv_name
+    character(len=20)                      :: solver
+    real(8), allocatable                   :: depths_km(:), logrho(:), Tfile(:), Tsolve(:), cre(:), cim(:)
+    complex(8), allocatable                :: coeffAll(:,:,:), cfile(:), c(:)
+    complex(8)                             :: preset(4,2), factor
+    real(8)                                :: theta0, phi0, d_air, Gnorm
+    integer                                :: nTx, iTx, imode, nmodes, lmax, ncoeff, nblk, nper_file
+    integer                                :: iper, ib, i, istat
+    logical                                :: use_b, found, diag
+    type(primary1d_cfg_t)                  :: dcfg
+    character(len=256)                     :: layered_for_diag
+    character(len=300)                     :: msg
+
+    if (.not. primary1D_available()) call errStop(trim(primary1d_cartesian_message()))
+    if (.not. associated(txDict)) call errStop('Primary1D: no transmitters (read the data file first)')
+    nTx = size(txDict)
+    solver = cfg%solver
+    use_b = len_trim(cfg%source_file) > 0
+    conv_name = primary1d_convention_name(cfg)
+    if (.not. use_b) then
+       select case (trim(conv_name))
+       case ('EGBERTKELBERT2012', 'EGBERTKELBERT2012_MODEM')
+       case default
+          call errStop('Primary1D: the MT preset (no external_source_file) is defined in the '// &
+                       'EGBERTKELBERT2012 basis; source_convention must be ''auto'', '// &
+                       '''EGBERTKELBERT2012'' or ''EGBERTKELBERT2012_MODEM'' (got '''//trim(conv_name)//''')')
+       end select
+    end if
+    call primary1d_resolve_conventions(cfg, native, target_conv, eff_radial)
+
+    ! the global view of the ModEM grid, and the layered model
+    call setup_global_grid(grid, ggrid)
+    call primary1d_build_model(grid, airLayers, model_file, ggrid, earth, sigmaPrimary, &
+                               depths_km, logrho, verbose)
+
+    ! ---- the source coefficients per transmitter and mode
+    allocate(Tsolve(nTx), STAT=istat)
+    if (.not. use_b) then
+       lmax = 1; ncoeff = 4; nmodes = 2
+       do iTx = 1,nTx
+          if (txDict(iTx)%nPol /= 2) then
+             write(msg,'(a,i0,a,i0,a)') 'Primary1D: the MT preset has 2 modes, but transmitter ',iTx, &
+                  ' has ',txDict(iTx)%nPol,' polarizations; give an external_source_file (use b)'
+             call errStop(trim(msg))
+          end if
+       end do
+       call primary1d_region_centre(ggrid, theta0, phi0)
+       call primary1d_preset_coeffs(theta0, phi0, preset)
+       allocate(coeffAll(ncoeff, nmodes, nTx), STAT=istat)
+       do iTx = 1,nTx
+          coeffAll(:,:,iTx) = preset
+          Tsolve(iTx) = txDict(iTx)%period
+       end do
+       if (verbose) then
+          write(*,'(a,f10.5,a,f11.5,a)') ' Primary1D: source = MT preset (use a), rotated to the region centre (lat ', &
+               90.0d0 - theta0*R2D, ', lon ', phi0*R2D, ') deg'
+          do imode = 1,2
+             write(*,'(a,i0,a,3(a,2es14.6,a))') '   mode ', imode, ':', ' c(1,0) = (', preset(2,imode), ')', &
+                  ' c(1,1) = (', preset(3,imode), ')', ' c(1,-1) = (', preset(4,imode), ')'
+          end do
+       end if
+    else
+       call global_read_modelParam(source, cfg%source_file, source_imag)
+       nblk   = source%nL
+       nmodes = source%nModes
+       nper_file = nblk / nmodes
+       lmax   = global_getDegree(source)
+       ncoeff = (lmax + 1)**2
+       allocate(cre(source%nc), cim(source%nc), cfile(source%nc), Tfile(nblk), STAT=istat)
+       call global_getParamValues(source, cre)
+       call global_getParamValues(source_imag, cim)
+       cfile = dcmplx(cre, cim)
+       do ib = 1,nblk
+          Tfile(ib) = source%L(ib)%period * (24*3600)
+       end do
+       allocate(coeffAll(ncoeff, nmodes, nTx), STAT=istat)
+       do iTx = 1,nTx
+          found = .false.
+          do iper = 1,nper_file
+             ib = (iper-1)*nmodes + 1
+             if (abs(Tfile(ib) - txDict(iTx)%period) <= 1.0d-6*txDict(iTx)%period) then
+                found = .true.
+                exit
+             end if
+          end do
+          if (.not. found) then
+             write(msg,'(a,i0,a,es14.6,a)') 'Primary1D: transmitter ',iTx,' (period ',txDict(iTx)%period, &
+                  ' s) has no period block in the external_source_file '//trim(cfg%source_file)
+             call errStop(trim(msg))
+          end if
+          ! as for a primary field file (read_solnVectorMTX), the source file
+          ! is authoritative for SFF transmitters: adopt its mode count (the
+          ! data reader sets nPol = 2); any other transmitter type must match
+          if (txDict(iTx)%nPol /= nmodes .and. trim(txDict(iTx)%tx_type) == 'SFF') then
+             if (verbose) write(*,'(a,i0,a,i0,a,i0,a)') ' Primary1D: transmitter ',iTx,': nPol ', &
+                  txDict(iTx)%nPol,' -> ',nmodes,' (the modes of the external_source_file)'
+             txDict(iTx)%nPol = nmodes
+          end if
+          if (txDict(iTx)%nPol /= nmodes) then
+             write(msg,'(a,i0,a,i0,a,i0,a)') 'Primary1D: transmitter ',iTx,' has ',txDict(iTx)%nPol, &
+                  ' polarizations, but the external_source_file has ',nmodes,' modes per period: '// &
+                  trim(cfg%source_file)
+             call errStop(trim(msg))
+          end if
+          do imode = 1,nmodes
+             ib = (iper-1)*nmodes + imode
+             coeffAll(:,imode,iTx) = cfile((ib-1)*ncoeff+1 : ib*ncoeff)
+          end do
+          Tsolve(iTx) = Tfile((iper-1)*nmodes + 1)
+       end do
+       if (verbose) then
+          write(*,'(a,i0,a,i0,a)') ' Primary1D: source = '//trim(cfg%source_file)//' (use b): degree ', &
+               lmax,', ',nmodes,' modes; coefficients used as read (no rotation, no rescale)'
+       end if
+       deallocate(cre, cim, cfile, Tfile, STAT=istat)
+       call global_deall_modelParam(source)
+       call global_deall_modelParam(source_imag)
+    end if
+    if (verbose) then
+       write(*,'(a)') ' Primary1D: solver '//trim(solver)//', source convention '//trim(conv_name)// &
+                      ', field in ModEM''s bookkeeping (EGBERTKELBERT2012)'
+       if (target_conv%modem_normalize) then
+          write(*,'(a)') ' Primary1D: normalization ''modem'': the field is rescaled by 1/(i omega mu0 G)'
+       else
+          write(*,'(a)') ' Primary1D: normalization ''none'': the field is not rescaled'
+       end if
+    end if
+
+    ! ---- solve and fill
+    call create_cvector(ggrid, e1d, EDGE)
+    call create_cvector(ggrid, h1d, FACE)
+    allocate(c(ncoeff), STAT=istat)
+    call create_solnVectorMTX(nTx, eAllPrimary)
+    do iTx = 1,nTx
+       call create_solnVector(grid, iTx, eAllPrimary%solns(iTx), nPol=nmodes)
+       do imode = 1,nmodes
+          c = coeffAll(:,imode,iTx)
+          call rescale_source_coeffs(c, lmax, target_conv)
+          call rescale_source_radial(c, lmax, solver, eff_radial, earth%r0)
+          if (solver == 'S1') then
+             call sourceField1d(earth,lmax,c,Tsolve(iTx),ggrid,h1d,e1d)
+          else
+             call sourceField1d_s2(earth,lmax,c,Tsolve(iTx),ggrid,h1d,e1d)
+          end if
+          call primary1d_native_to_modem(e1d, eMT, native, EGBERTKELBERT2012)
+          if (target_conv%modem_normalize) then
+             ! apply_modem_normalization's factor; d_air as in FWD1D
+             d_air = ggrid%r(1)*1.0d3 - earth%r0
+             Gnorm = 1.5_prec * sqrt(3.0_prec/(4.0_prec*PI)) * d_air
+             factor = 1.0_prec / dcmplx(0.0_prec, (2.0d0*PI/Tsolve(iTx))*MU_0*Gnorm)
+             eMT%x = factor*eMT%x ; eMT%y = factor*eMT%y ; eMT%z = factor*eMT%z
+          end if
+          ! east-west edges on a pole row have no length: not unknowns
+          do i = 1,grid%nx+1
+             if (abs(abs(grid%xEdge(i)) - 90.0d0) < 1.0d-10) eMT%y(i,:,:) = C_ZERO
+          end do
+          if (any(eMT%x /= eMT%x) .or. any(eMT%y /= eMT%y) .or. any(eMT%z /= eMT%z)) then
+             write(msg,'(a,i0,a,i0)') 'Primary1D: the primary field has NaN values, transmitter ',iTx, &
+                                      ', mode ',imode
+             call errStop(trim(msg))
+          end if
+          eMT%grid => grid
+          eAllPrimary%solns(iTx)%pol(imode) = eMT
+       end do
+       if (verbose) then
+          write(*,'(a,i0,a,es13.6,a,i0,a)') ' Primary1D: transmitter ',iTx,' (',Tsolve(iTx),' s): ', &
+               nmodes,' modes'
+       end if
+    end do
+    call deall_cvector(e1d)
+    call deall_cvector(h1d)
+    call deall_cvector(eMT)
+    deallocate(c, STAT=istat)
+
+    ! ---- diagnostic outputs (rank 0): FWD1D's, on the same model, source and grid
+    diag = verbose .and. (cfg%surface_output .or. cfg%qresponse_output .or. trim(cfg%output) /= 'off')
+    if (diag) then
+       if (.not. use_b) then
+          call primary1d_write_source_prm(PRIMARY1D_OUTPUT_BASE//'.source.prm', Tsolve, coeffAll, &
+               ' Primary1D: the rotated MT preset is written to')
+       end if
+       if (cfg%surface_output .or. cfg%qresponse_output .or. trim(cfg%output) == 'global') then
+          if (is_global_prm(model_file)) then
+             layered_for_diag = model_file
+          else
+             layered_for_diag = PRIMARY1D_OUTPUT_BASE//'.model.prm'
+             call write_layered_prm(layered_for_diag, depths_km, logrho)
+          end if
+          dcfg = cfg
+          if (trim(cfg%output) /= 'global') dcfg%output = 'off'
+          dcfg%fake_center = .false.
+          call copy_grid(ggrid_out, ggrid)
+          if (use_b) then
+             call primary1d_run_fwd1d(dcfg, layered_for_diag, cfg%source_file, ggrid_out, PRIMARY1D_OUTPUT_BASE)
+          else
+             call primary1d_run_fwd1d(dcfg, layered_for_diag, PRIMARY1D_OUTPUT_BASE//'.source.prm', &
+                                      ggrid_out, PRIMARY1D_OUTPUT_BASE)
+          end if
+          call deall_grid(ggrid_out)
+       end if
+    end if
+
+    ! the S1 solver caches its Legendre values for one grid
+    call legendre_deallocate_at_nodes()
+    call legendre_deallocate_at_edges()
+    deallocate(coeffAll, Tsolve, depths_km, logrho, STAT=istat)
+    deallocate(earth%layer, earth%sigma, STAT=istat)
+    call deall_grid(ggrid)
+
+  end subroutine primary1d_compute
 
   ! ***************************************************************************
   ! * FWD1D's "fake pole" recentering: an additive shift of every theta and

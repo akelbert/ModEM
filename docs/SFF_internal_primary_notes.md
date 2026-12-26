@@ -16,6 +16,36 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-26 (Step 3 implementation)
+- **`primary_field = 'compute'` is active (serial and MPI).** `primary1d_compute` runs on every
+  MPI rank (it is cheap, and each rank needs `eAllPrimary`); only rank 0 prints and writes the
+  diagnostics. The Cartesian build refuses `'compute'` early, in `configure_SFF_from_namelist`,
+  with the design §6.11 message.
+- **Two routes to the layered model**, chosen by the file's first non-blank line (`Format:` means
+  a global1d `.prm`):
+  - `.prm`: `conf1d_t` exactly as FWD1D builds it, core included. The core must not lie above
+    the grid bottom (1 m tolerance), and no interface may fall inside a grid layer. `sigmaPrimary`
+    takes each grid layer's value at its mid depth (LOGE).
+  - `.rho`: read with `read_modelParam` (into a deep copy of the air layers, since the reader
+    resets `Dz`). It must be on the run's grid and laterally uniform (1e-12). One 1D layer per earth
+    layer; **the core (1e5 S/m) is put at the grid bottom**. `sigmaPrimary` keeps the file's
+    `paramType`.
+- **The model's z origin must be 0** (the surface at the Earth radius), or `primary1d_build_model`
+  stops.
+- **Use (a), the MT preset, needs the EK12 conventions** (`EGBERTKELBERT2012` or
+  `EGBERTKELBERT2012_MODEM`) and `nPol = 2`. Other conventions are use (b), with a source file.
+- **Use (b) adopts the source file's mode count for SFF transmitters.** The data reader sets
+  `nPol = 2` for every transmitter; as `read_solnVectorMTX` does for a primary field file, the
+  source file is authoritative when `tx_type == 'SFF'`. For other transmitter types a mismatch
+  stops the run. Periods are matched to 1e-6 relative, and the file's period is the one solved.
+- **Output names:** the dump is `Primary1D.<s1|s2>.<convention>.esoln`; the diagnostics (rank 0,
+  `primary_output /= 'off'`) are `Primary1D.source.prm` (use a: the rotated preset, es24.16),
+  `Primary1D.model.prm` (`.rho` route) and FWD1D's own surface, Q-response and global files with
+  the prefix `Primary1D`.
+- **`f90/GLOBAL/modelParam/modeldef.f90` now default-initializes its pointers and flags**
+  (`modelShell_t%cond`, `%variable`, `%allocated`; `modelParam_t%F`, `L`, `c`, `rho0`, `grid`).
+  This is the one deliberate difference from global1d's copy. See the finding below.
+
 ### 2026-12-25 (Step 2 implementation)
 - **The use-(b) source file is `&forward`'s existing `external_source_file`**, not a new
   `primary_source_file`. The key already existed, unused by any code, with the comment "set up an
@@ -137,6 +167,26 @@ rely on. They are committed so that people and Claude read the same notes.
 ---
 
 ## Findings that aren't obvious from the code
+
+- **global1d's `deall_modelParam` frees an undefined pointer** unless the `modelParam_t` is a
+  static. It runs `deallocate(P%crust%cond, STAT=status)` whenever `P%allocated` is set, but
+  `modelShell_t%cond` has no `=> null()` and nothing allocates it for a `.prm` read. `STAT=` does
+  not protect against an undefined pointer. FWD1D is unaffected because its variables are
+  main-program statics, which start zeroed. Primary1D's are stack locals, so it crashed in `free()`
+  in about half of the release runs and in none of the debug runs or the runs under gdb (gdb turns
+  off address randomization). Fixed in ModEM's `f90/GLOBAL` by default initialization (decision
+  2026-12-26). global1d's own copy still has the bug.
+- **ModEM's `PI` is wrong in the 11th decimal:** `math_constants` has `PI = 3.14159265357898`
+  (true value …358979, the digits transposed), an error of 1.1e-11. global1d's copy is identical,
+  so the two codes agree. It is not changed, but tests at 1e-12 must not compare against
+  `acos(-1)`: T3.1 builds its centre from `acos(0d0)`.
+- **The data reader sets `nPol = 2` for every transmitter**, SFF included; the mode count of an
+  SFF run comes from the primary (the `.esoln` for a file primary, the source file for use b).
+- **The halfspace null test (T3.5) misses the analytic Z by up to 0.11 %** (3.98 s) on the cylinder
+  grid. dE is exactly 0, so this is the 3D operator's own discretization of the plane wave, not
+  the primary. The dominant term is the first-order surface stencil (first earth dz = 28.26 m):
+  emulating it gives 9.96e-4 at 3.98 s and 2.5e-4 at 63 s, and the error scales as √T as
+  expected. The legacy boundary conditions give 1.06 %.
 
 - **Identical modules:** `math_constants` (`EARTH_R = 6371` km) and `polpak` are identical in ModEM
   and global1d.

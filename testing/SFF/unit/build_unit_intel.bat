@@ -6,8 +6,10 @@ rem   build_unit_intel.bat <cmake build dir> <prog.f90> <out exe>
 setlocal
 set "ONEAPI=C:\Program Files (x86)\Intel\oneAPI"
 set "PATH=C:\Program Files (x86)\Microsoft Visual Studio\Installer;%PATH%"
-where link >nul 2>&1 || call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
-where ifx >nul 2>&1 || call "%ONEAPI%\compiler\latest\env\vars.bat" intel64 >nul
+where cl >nul 2>&1 || call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat" >nul
+rem (test the variables, not the PATH: from Git Bash, /usr/bin/link and an ifx on
+rem  the PATH are found without the MSVC and ifx environments being set)
+if not defined CMPLR_ROOT call "%ONEAPI%\compiler\latest\env\vars.bat" intel64 >nul
 where ifx >nul 2>&1 || (echo ERROR: ifx not found & exit /b 1)
 set "B=%~f1"
 set "PROG=%~f2"

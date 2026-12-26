@@ -11,7 +11,7 @@ module Main
   use ioascii
   use dataio
   use DistortionParam
-  use Primary1D, only: primary1d_configure
+  use Primary1D, only: primary1d_configure, primary1D_available, primary1d_cartesian_message
   implicit none
 
       ! I/O units ... reuse generic read/write units if
@@ -131,9 +131,9 @@ Contains
   ! * line does not carry a primary. Interprets primary_model / primary_field,
   ! * sets the ForwardSolver flags PRIMARY_MODEL_FROM_FILE / PRIMARY_E_FROM_FILE,
   ! * and copies the namelist file paths into the canonical rFile_Model1D /
-  ! * rFile_EMsoln consumed by the primary-load path. Only three combinations
-  ! * are supported; the two internally-computed-primary pathways are reserved
-  ! * (deactivated) for now.
+  ! * rFile_EMsoln consumed by the primary-load path. Three combinations are
+  ! * supported: (1) and (2) are active; (3), the depth-averaged model, is
+  ! * Step 4. An internally computed primary (2, 3) needs the spherical build.
   subroutine configure_SFF_from_namelist(cUserDef)
 
     type(userdef_control), intent(inout) :: cUserDef
@@ -142,6 +142,11 @@ Contains
 
     pmodel = adjustl(cUserDef%primary_model)
     pfield = adjustl(cUserDef%primary_field)
+
+    ! the internal primary needs the spherical build (design 6.11): say so first
+    if (trim(pfield) == 'compute' .and. .not. primary1D_available()) then
+        call errStop(trim(primary1d_cartesian_message()))
+    end if
 
     ! --- source of the 1D background model sigma1D ---
     select case (trim(pmodel))
@@ -178,8 +183,8 @@ Contains
         ! (1) primary_model='file', primary_field='file' -- ACTIVE
         continue
     else if (PRIMARY_MODEL_FROM_FILE .and. (.not. PRIMARY_E_FROM_FILE)) then
-        ! (2) primary_model='file', primary_field='compute' -- reserved
-        call errStop('SFF mode (primary_model=file, primary_field=compute) is not yet implemented')
+        ! (2) primary_model='file', primary_field='compute' -- ACTIVE (Primary1D)
+        continue
     else if ((.not. PRIMARY_MODEL_FROM_FILE) .and. (.not. PRIMARY_E_FROM_FILE)) then
         ! (3) primary_model='average', primary_field='compute' -- reserved
         call errStop('SFF mode (primary_model=average, primary_field=compute) is not yet implemented')
@@ -257,7 +262,7 @@ Contains
     ! Three primary-supply combinations are supported (see
     ! configure_SFF_from_namelist):
     !   (1) primary_model='file',    primary_field='file'    -- ACTIVE
-    !   (2) primary_model='file',    primary_field='compute' -- reserved (stub)
+    !   (2) primary_model='file',    primary_field='compute' -- ACTIVE (Primary1D)
     !   (3) primary_model='average', primary_field='compute' -- reserved (stub)
     ! ---------------------------------------------------------------------
     inquire(FILE=cUserDef%rFile_EMsoln,EXIST=exists)

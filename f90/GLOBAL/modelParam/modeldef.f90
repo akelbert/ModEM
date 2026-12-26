@@ -31,9 +31,12 @@ module global_modeldef
   ! * possible to vary the conductance layer.
   type :: modelShell_t
 
-	  real(8), dimension(:,:), pointer		  :: cond !(nx,ny) - conductance
+	  ! the pointers and flags here and in modelParam_t are default-initialized
+	  ! (unlike global1d's): deall_modelParam deallocates cond, and a stack-local
+	  ! modelParam_t (Primary1D) would otherwise free an undefined pointer
+	  real(8), dimension(:,:), pointer		  :: cond => null() !(nx,ny) - conductance
 	  real(8)                                 :: avg ! to use for 1D modelling
-	  logical                                 :: variable, allocated
+	  logical                                 :: variable = .false., allocated = .false.
 
   end type modelShell_t	! modelShell_t
 
@@ -133,11 +136,11 @@ module global_modeldef
 
 	  ! all information about the layer structure
 	  integer											  :: nF
-	  type (modelFunc_t),  dimension(:), pointer		  :: F
+	  type (modelFunc_t),  dimension(:), pointer		  :: F => null()
 
 	  ! all information about the layer structure
 	  integer											  :: nL
-	  type (modelLayer_t), dimension(:), pointer		  :: L
+	  type (modelLayer_t), dimension(:), pointer		  :: L => null()
 
 	  ! for source structures ONLY: number of modes per period (default 1,
 	  ! for backward compatibility with source files that don't specify
@@ -150,7 +153,7 @@ module global_modeldef
 
 	  ! all coefficient and function information
 	  integer											  :: nc ! number of active coeffs
-	  type (modelCoeff_t), dimension(:,:), pointer		  :: c	! structure of all coeffs
+	  type (modelCoeff_t), dimension(:,:), pointer		  :: c => null()	! structure of all coeffs
 
 	  ! the near-surface shell is also part of model parameter
 	  type (modelShell_t)                                 :: crust
@@ -159,11 +162,11 @@ module global_modeldef
       type (rscalar)                                      :: rho
 
       ! the full background resistivity pointer used for mappings to the grid
-      type (rscalar), pointer                             :: rho0
+      type (rscalar), pointer                             :: rho0 => null()
 
 	  ! also contains a pointer to the grid, used for mappings
 	  ! NOTE: this may need rethinking unless one global grid is used!
-	  type (grid_t), pointer                              :: grid
+	  type (grid_t), pointer                              :: grid => null()
 
 	  logical											  :: allocated=.FALSE.
 

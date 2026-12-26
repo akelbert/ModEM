@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare FWD1D output files: Primary1D (ModEM) vs standalone FWD1D (global1d).
 
-usage: compare_fwd1d.py <tol> <fileA> <fileB> [<fileA> <fileB> ...]
+usage: compare_fwd1d.py [--values] <tol> <fileA> <fileB> [<fileA> <fileB> ...]
 
 File types, by extension:
   .esoln   Fortran unformatted sequential (4-byte record markers): the header
@@ -9,6 +9,11 @@ File types, by extension:
            record is compared numerically.
   other    ASCII (.hfield, .efield, .surface, .qresp): the non-numeric tokens
            must be identical, the numeric ones are compared numerically.
+With --values (.esoln written by different writers, e.g. ModEM's
+write_solnVectorMTX vs FWD1D): the header record need only agree in the
+period and mode counts and the grid sizes, and block headers in omega and the
+period and mode indices; the version string, mode names and origin are labels
+that the two writers spell differently.
 The measure is normwise per record (per file for ASCII):
 max|a-b| / max|b|. Prints one line per pair; exit status 1 if any pair is
 above tol or does not match structurally.
@@ -38,11 +43,14 @@ def rel(a, b):
     return d / s if s > 0 else d
 
 
-def cmp_esoln(fa, fb):
+def cmp_esoln(fa, fb, values=False):
     ra, rb = records(fa), records(fb)
     if len(ra) != len(rb):
         return None, 'record count %d vs %d' % (len(ra), len(rb))
-    if ra[0] != rb[0]:
+    if values:
+        if ra[0][20:44] != rb[0][20:44]:      # nPer, nMode, nx, ny, nz, nzAir
+            return None, 'header sizes differ'
+    elif ra[0] != rb[0]:
         return None, 'header record differs'
     worst, nrec = 0.0, 0
     for i in range(1, len(ra)):
@@ -50,7 +58,7 @@ def cmp_esoln(fa, fb):
         if len(a) != len(b):
             return None, 'record %d length %d vs %d' % (i, len(a), len(b))
         if len(a) == 8 + 4 + 4 + 20:            # omega, iFreq, iMode, ModeName
-            if a[8:] != b[8:]:
+            if (a[8:16] if values else a[8:]) != (b[8:16] if values else b[8:]):
                 return None, 'block header %d differs' % i
             worst = max(worst, rel(np.frombuffer(a[:8], '<f8'), np.frombuffer(b[:8], '<f8')))
             continue
@@ -79,13 +87,17 @@ def cmp_ascii(fa, fb):
 
 
 def main():
-    tol = float(sys.argv[1])
-    files = sys.argv[2:]
+    args = sys.argv[1:]
+    values = args[0] == '--values'
+    if values:
+        args = args[1:]
+    tol = float(args[0])
+    files = args[1:]
     bad = 0
     for fa, fb in zip(files[0::2], files[1::2]):
         try:
             if fa.endswith('.esoln'):
-                r, info = cmp_esoln(fa, fb)
+                r, info = cmp_esoln(fa, fb, values)
             else:
                 r, info = cmp_ascii(fa, fb)
         except (OSError, ValueError) as e:

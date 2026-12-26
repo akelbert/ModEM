@@ -15,7 +15,7 @@ program Mod3DMT
      use LBFGS
      use utilities
      use ModelSpace
-     use Primary1D, only: primary1d_banner
+     use Primary1D, only: primary1d_banner, primary1d_compute, primary1d_esoln_name, p1d_cfg
      !use mtinvsetup
 
 #ifdef MPI
@@ -154,13 +154,13 @@ program Mod3DMT
 
     ! ---------------------------------------------------------------------
     ! Load the SFF primary: the 1D background model (sigmaPrimary) and the
-    ! primary E-field (eAllPrimary). Under MPI every rank reads the files
-    ! directly (there is currently no master->worker broadcast of the primary).
-    ! The reserved pathways (depth-averaged model / internally-computed field)
-    ! abort in initGlobalData before reaching here, but are guarded here too so
-    ! that activating them later is a localized change.
+    ! primary E-field (eAllPrimary). Under MPI every rank reads the files, or
+    ! computes the internal primary, itself (there is no master->worker
+    ! broadcast of the primary; worker-local computation is Step 7).
+    ! The depth-averaged model aborts in initGlobalData before reaching here,
+    ! but is guarded here too so that activating it later is a localized change.
     ! ---------------------------------------------------------------------
-    if (USE_SFF) then
+    if (USE_SFF .and. PRIMARY_E_FROM_FILE) then
         ! primary 1D background model sigma1D
         if (PRIMARY_MODEL_FROM_FILE) then
             call read_modelParam(grid,airLayers,sigmaPrimary,cUserDef%rFile_Model1D)
@@ -168,18 +168,35 @@ program Mod3DMT
             call errStop('SFF: depth-averaged primary 1D model is not yet implemented')
         end if
         ! primary E-field
-        if (PRIMARY_E_FROM_FILE) then
-            call read_solnVectorMTX(grid,eAllPrimary,cUserDef%rFile_EMsoln)
+        call read_solnVectorMTX(grid,eAllPrimary,cUserDef%rFile_EMsoln)
 #ifdef MPI
-            if (taskid==0) then
+        if (taskid==0) then
 #endif
-            write(0,*) 'Read the primary electric field solutions for',eAllPrimary%nTx,' periods'
+        write(0,*) 'Read the primary electric field solutions for',eAllPrimary%nTx,' periods'
 #ifdef MPI
-            end if
-#endif
-        else
-            call errStop('SFF: internally-computed primary E-field is not yet implemented')
         end if
+#endif
+    else if (USE_SFF) then
+        ! internally computed primary (Primary1D): the layered model and the
+        ! primary E-field on the grid, for every transmitter
+        if (.not. PRIMARY_MODEL_FROM_FILE) then
+            call errStop('SFF: depth-averaged primary 1D model is not yet implemented')
+        end if
+#ifdef MPI
+        call primary1d_compute(p1d_cfg, grid, airLayers, cUserDef%rFile_Model1D, &
+                               sigmaPrimary, eAllPrimary, taskid==0)
+        if (taskid==0) then
+#else
+        call primary1d_compute(p1d_cfg, grid, airLayers, cUserDef%rFile_Model1D, &
+                               sigmaPrimary, eAllPrimary, .true.)
+#endif
+        write(0,*) 'Computed the primary electric field solutions for',eAllPrimary%nTx,' periods'
+        if (trim(p1d_cfg%output) == 'modem') then
+            call write_solnVectorMTX(eAllPrimary, trim(primary1d_esoln_name(p1d_cfg)), cUserDef%esoln_output)
+        end if
+#ifdef MPI
+        end if
+#endif
     end if
 
 #ifdef MPI

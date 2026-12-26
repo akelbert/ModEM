@@ -9,15 +9,20 @@ The plan, the list of tests and the results log are in
 | `build_intel.bat <src> <buildroot> cfg…` | the same with Windows ifx/Intel MPI (VS 2022 CMake/Ninja), into `intel-<cfg>` |
 | `run_cases.sh <gnu\|intel> <buildroot> <runroot> cases\|all` | forward cases B1–B3 (header lists them) |
 | `compare_dat.py a.dat b.dat [--identical]` | compares two ModEM data files: rel/phase differences and worst sites |
-| `analytic_halfspace.py` | analytic halfspace impedance for B1 |
+| `analytic_halfspace.py <template> <out> [--rho ρ \| --prm layered.prm]` | analytic plane-wave impedance of a halfspace (B1) or of a layered global1d `.prm` |
 | `baseline_report.sh` | the Step 1 comparison report |
 | `make_reduced_template.py`, `shift_origin.py` | regenerate `data/` and the equator-centred `_E` models |
+| `make_layered.py <grid.rho> <out.rho> <out.prm> [top:bot:ρ …]` | a laterally uniform layered model on the grid of a `.rho`, as a ModEM `.rho` and a matching global1d `.prm` (one layer per grid layer) |
+| `make_sff_template.py <MT template> <out> <nmodes> <nsites> <periods…>` | an SFF raw-field template (`+ SFF MODE nn` blocks) from the sites of an MT template; `data/cyl_sff3_U.dat` is 3 modes × 3 periods × 8 sites |
 | `check_nest.sh <runroot>/<toolchain>` | gate: the `nest_` self-nesting cases reproduce their base cases (off-diagonal Z ≤ 1e-3) |
 | `unit/run_unit_gnu.sh <buildroot> <baseline buildroot> <global1d>` | Step 0 unit tests T0.3–T0.7 |
 | `unit/run_step2_gnu.sh <buildroot> <global1d>` | Step 2 tests T2.2, T2.3, T2.5: `Primary1D` vs standalone FWD1D, one FWD1D build per option variant |
 | `unit/run_step2_intel.sh <buildroot>` | T2.5 and T2.4 with ifx (replays the gnu variants; run the gnu script first) |
+| `unit/run_step3_gnu.sh <buildroot> <global1d>` | Step 3 tests T3.1–T3.8 (the computed primary in `-F` runs; anchors against FWD1D on the dump's grid); `TC=intel` or `unit/run_step3_intel.sh` for ifx, which also compares with the gnu primaries |
+| `unit/test_step3.f90` | `rotation` (T3.1, T3.4), `anchor` (FWD1D on the grid of a dump, T3.2/T3.3), `bc2rhs` (a dump's boundary values as an RHS file, T3.6) |
+| `unit/esoln_modes.py <dump> [tol]` | T3.4: the two modes' surface \|E\| at the centre |
 | `unit/build_unit_{gnu.sh,intel.bat}` | link a unit-test program against a ModEM build |
-| `unit/compare_fwd1d.py <tol> a b …` | compares FWD1D output files (`.esoln`, ASCII) pairwise |
+| `unit/compare_fwd1d.py [--values] <tol> a b …` | compares FWD1D output files (`.esoln`, ASCII) pairwise; `--values` compares only the numbers and the grid sizes of `.esoln` headers (files from different writers) |
 | `unit/usa_coarse.grd` | the USA 0.25° grid with 8×8 lateral cells merged (36×17×59), for the Step 2 tests |
 
 `baseline/<toolchain>/<case>.dat` holds the pristine-code responses (commit `802ba091`) that
