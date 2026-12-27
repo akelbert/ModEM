@@ -40,7 +40,8 @@ program Mod3DMT
      type(primary1d_cfg_t)  :: pcfg
      type(solnVectorMTX_t)  :: eFile
      integer                :: it, iTx
-     logical                :: rank0
+     logical                :: rank0, fill_now
+     type(timer_t)          :: ptimer
      character(8)           :: ptag
      character(256)         :: mfile
 
@@ -171,9 +172,15 @@ program Mod3DMT
 
     ! ---------------------------------------------------------------------
     ! Load the SFF primary: the 1D background model (sigmaPrimary) and the
-    ! primary E-field (eAllPrimary). Under MPI every rank reads the files, or
-    ! computes the internal primary, itself (there is no master->worker
-    ! broadcast of the primary; worker-local computation is Step 7).
+    ! primary E-field (eAllPrimary). Under MPI every rank reads the files
+    ! itself (there is no master->worker broadcast of the primary). The
+    ! internal primary is set up on every rank (the layered model, the source,
+    ! and every check that can stop the run); its fields are computed
+    !  - serially: all at once, here;
+    !  - under MPI: by each worker, on demand, for the (transmitter, mode)
+    !    tasks the master hands it (ForwardSolver's sff_ensure_primary), once
+    !    each; the master solves nothing and computes them all only when it
+    !    writes them out (primary_output = 'modem').
     ! A file primary needs a file 1D model (SFFConfig refuses 'average'
     ! with primary_field='file'); the internal primary also averages the 3D
     ! model (sigma0: the -F model, or the -I prior) when primary_model='average'.
@@ -204,11 +211,21 @@ program Mod3DMT
             ptag = sff_output_tag(it)
             mfile = ''
             if (trim(sffCfg(it)%value(K_MODEL)) == 'file') mfile = sffCfg(it)%value(K_MODEL_FILE)
+            fill_now = .true.
+#ifdef MPI
+            fill_now = rank0 .and. (trim(pcfg%output) == 'modem')
+#endif
+            call reset_time(ptimer)
             call primary1d_compute(pcfg, grid, airLayers, trim(mfile), sigmaPrimary(it), eAllPrimary, &
-                                   rank0, sigma0, SFF_GROUP_TYPE(it), ptag)
+                                   rank0, sigma0, SFF_GROUP_TYPE(it), ptag, slot=it, fill=fill_now)
             if (rank0) then
-                write(0,*) 'Computed the primary electric field solutions of the '// &
-                    trim(SFF_GROUP_TYPE(it))//' transmitters'
+                if (fill_now) then
+                    write(0,'(a,f9.3,a)') ' Computed the primary electric field solutions of the '// &
+                        trim(SFF_GROUP_TYPE(it))//' transmitters in ', elapsed_time(ptimer), ' s'
+                else
+                    write(0,'(a,f9.3,a)') ' Set up the primary of the '//trim(SFF_GROUP_TYPE(it))// &
+                        ' transmitters in ', elapsed_time(ptimer), ' s; the workers compute the fields on demand'
+                end if
                 if (trim(pcfg%output) == 'modem') then
                     call write_solnVectorMTX(eAllPrimary, trim(primary1d_esoln_name(pcfg, ptag)), &
                                              cUserDef%esoln_output)

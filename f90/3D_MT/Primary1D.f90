@@ -50,6 +50,9 @@
 ! the side cells are what the layered model should match. Every run with the
 ! internal primary prints a report on that match (primary1d_boundary_report):
 ! the expected error at the sides, per period, and the user's options.
+! Step 7 (MPI): the fields can be computed on demand, one (transmitter, mode)
+! at a time (primary1d_compute with fill = .false., then primary1d_ensure), so
+! that each MPI worker computes only the primaries of the tasks it solves.
 ! *****************************************************************************
 module Primary1D
 
@@ -61,6 +64,7 @@ module Primary1D
   use GridCalc,  only: gridCoords
   use ModelSpace, only: modelParam_t
   use SolnSpace,  only: solnVectorMTX_t
+  use sg_vector,  only: cvector
 #ifdef BUILD_SPHERICAL
   use GridCalc,  only: setup_global_grid
   use ModelSpace, only: create_modelParam, getValue_modelParam, getType_modelParam, &
@@ -109,6 +113,7 @@ module Primary1D
   public :: primary1d_configure
   public :: primary1d_convention_name
   public :: primary1d_compute, primary1d_esoln_name, primary1d_cartesian_message
+  public :: primary1d_ensure
 #ifdef BUILD_SPHERICAL
   public :: primary1d_run_fwd1d
   public :: primary1d_native_to_modem
@@ -120,6 +125,38 @@ module Primary1D
   ! base name of the files that the internal primary writes (primary_output,
   ! primary_surface_output, primary_qresponse_output)
   character(len=*), parameter, public :: PRIMARY1D_OUTPUT_BASE = 'Primary1D'
+
+  ! The fields on demand (Step 7, MPI). primary1d_compute with fill = .false.
+  ! does everything but the solves (the layered model, the source, the
+  ! conventions, the report and the diagnostic files) and keeps what the
+  ! solves need in pstate(slot); primary1d_ensure then computes one
+  ! (transmitter, mode) when it is first needed. Under MPI the master hands
+  ! out (transmitter, mode) tasks to whichever worker is free, so a worker
+  ! cannot know its own transmitters in advance: each computes the primaries of
+  ! the tasks it gets, once each. With fill = .true. (serial, or the master
+  ! when it writes the primary out) every field is computed at once through the
+  ! same per-mode routine, and the state is released.
+  ! Slot 0 is the scratch state of a fill = .true. call without a slot.
+  integer, parameter, public :: PRIMARY1D_MAX_SLOTS = 8
+#ifdef BUILD_SPHERICAL
+  type :: primary1d_state_t
+     logical                       :: ready = .false.     ! kept for fills on demand
+     type(grid_t), pointer         :: grid => null()      ! the ModEM grid
+     type(grid_t)                  :: ggrid               ! its global view (owned)
+     type(conf1d_t)                :: earth               ! the layered model (owned)
+     type(output_convention_t)     :: native, target_conv
+     character(len=12)             :: eff_radial = ''
+     character(len=20)             :: solver = ''
+     character(len=12)             :: normalization = ''
+     integer                       :: lmax = 0, ncoeff = 0, nmodes = 0
+     complex(8), allocatable       :: coeffAll(:,:,:)     ! (ncoeff, nmodes, nTx)
+     real(8), allocatable          :: Tsolve(:)           ! the period solved, per transmitter
+     logical, allocatable          :: inc(:)              ! the transmitters of this type
+     logical, allocatable          :: filled(:,:)         ! (nTx, nmodes), the fields on demand
+     type(cvector)                 :: e1d, h1d            ! work fields on ggrid
+  end type primary1d_state_t
+  type(primary1d_state_t), target, save :: pstate(0:PRIMARY1D_MAX_SLOTS)
+#endif
 
 contains
 
@@ -258,7 +295,7 @@ contains
   ! ***************************************************************************
   ! * Cartesian build: the internal primary is not available (design 6.11)
   subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose, &
-                               model3d, tx_type, tag)
+                               model3d, tx_type, tag, slot, fill)
     type(primary1d_cfg_t), intent(in)      :: cfg
     type(grid_t), target, intent(in)       :: grid
     type(airLayers_t), intent(in)          :: airLayers
@@ -268,8 +305,20 @@ contains
     logical, intent(in)                    :: verbose
     type(modelParam_t), intent(in), optional :: model3d
     character(*), intent(in), optional     :: tx_type, tag
+    integer, intent(in), optional          :: slot
+    logical, intent(in), optional          :: fill
     call errStop(trim(primary1d_cartesian_message()))
   end subroutine primary1d_compute
+
+  ! * Cartesian build: nothing is kept for fills on demand
+  subroutine primary1d_ensure(slot, iTx, imode, e, computed, seconds)
+    integer, intent(in)                    :: slot, iTx, imode
+    type(cvector), intent(inout)           :: e
+    logical, intent(out)                   :: computed
+    real(8), intent(out)                   :: seconds
+    computed = .false.
+    seconds = 0.0d0
+  end subroutine primary1d_ensure
 #endif
 
 #ifdef BUILD_SPHERICAL
@@ -1464,8 +1513,16 @@ contains
   ! * tx_type, every transmitter. The MT preset (use a) is a plane-wave source:
   ! * it refuses a transmitter that is not MT or SFF.
   ! * tag: in the names of the files written here (Primary1D.<tag>.*).
+  ! * fill (default .true.): compute every field now. With fill = .false. the
+  ! * entries of this type's transmitters are created (zero) and the fields are
+  ! * computed later, one (transmitter, mode) at a time, by primary1d_ensure
+  ! * from the state kept in pstate(slot) (slot: 1..PRIMARY1D_MAX_SLOTS, one
+  ! * per transmitter type; required with fill = .false.). Both ways use the
+  ! * same per-mode routine (fill_one), so the fields are the same to the bit.
+  ! * The setup (and every check that can stop the run) is done here, on every
+  ! * rank, either way.
   subroutine primary1d_compute(cfg, grid, airLayers, model_file, sigmaPrimary, eAllPrimary, verbose, &
-                               model3d, tx_type, tag)
+                               model3d, tx_type, tag, slot, fill)
 
     type(primary1d_cfg_t), intent(in)      :: cfg
     type(grid_t), target, intent(in)       :: grid
@@ -1476,22 +1533,25 @@ contains
     logical, intent(in)                    :: verbose
     type(modelParam_t), intent(in), optional :: model3d
     character(*), intent(in), optional     :: tx_type, tag
+    integer, intent(in), optional          :: slot
+    logical, intent(in), optional          :: fill
 
+    type(primary1d_state_t), pointer       :: st
+    logical                                :: fill_now
+    integer                                :: islot
     type(grid_t), target                   :: ggrid, ggrid_out
     type(conf1d_t)                         :: earth
     type(output_convention_t)              :: native, target_conv
     type(global_modelParam_t)              :: source, source_imag
-    type(cvector)                          :: h1d, e1d, eMT
     character(len=12)                      :: eff_radial
     character(len=24)                      :: conv_name
     character(len=20)                      :: solver
     real(8), allocatable                   :: depths_km(:), logrho(:), Tfile(:), Tsolve(:), cre(:), cim(:)
-    complex(8), allocatable                :: coeffAll(:,:,:), cfile(:), c(:)
-    complex(8)                             :: preset(4,2), factor, ex_c, ey_c
-    real(8)                                :: theta0, phi0, d_air, Gnorm
-    integer                                :: ic, jc, k0
+    complex(8), allocatable                :: coeffAll(:,:,:), cfile(:)
+    complex(8)                             :: preset(4,2)
+    real(8)                                :: theta0, phi0
     integer                                :: nTx, iTx, imode, nmodes, lmax, ncoeff, nblk, nper_file
-    integer                                :: iper, ib, i, istat
+    integer                                :: iper, ib, istat
     logical                                :: use_b, found, diag
     type(primary1d_cfg_t)                  :: dcfg
     character(len=256)                     :: layered_for_diag
@@ -1503,6 +1563,14 @@ contains
 
     if (.not. primary1D_available()) call errStop(trim(primary1d_cartesian_message()))
     if (.not. associated(txDict)) call errStop('Primary1D: no transmitters (read the data file first)')
+    fill_now = .true.
+    if (present(fill)) fill_now = fill
+    islot = 0
+    if (present(slot)) islot = slot
+    if (islot < 0 .or. islot > PRIMARY1D_MAX_SLOTS .or. (islot == 0 .and. .not. fill_now)) &
+       call errStop('Primary1D: primary1d_compute needs a slot in 1..PRIMARY1D_MAX_SLOTS to fill on demand')
+    st => pstate(islot)
+    if (st%ready) call errStop('Primary1D: the primary of this transmitter type is already set up')
     nTx = size(txDict)
     solver = cfg%solver
     use_b = len_trim(cfg%source_file) > 0
@@ -1653,10 +1721,28 @@ contains
        call primary1d_boundary_report(grid, model3d, earth, pack(Tsolve, inc), trim(what), trim(how))
     end if
 
-    ! ---- solve and fill
-    call create_cvector(ggrid, e1d, EDGE)
-    call create_cvector(ggrid, h1d, FACE)
-    allocate(c(ncoeff), STAT=istat)
+    ! ---- the state of the solves (pstate(islot)): what fill_one needs
+    st%grid => grid
+    call copy_grid(st%ggrid, ggrid)
+    st%earth = earth                       ! then own copies of its arrays
+    allocate(st%earth%layer(size(earth%layer)), st%earth%sigma(size(earth%sigma)), STAT=istat)
+    st%earth%layer = earth%layer
+    st%earth%sigma = earth%sigma
+    st%native = native
+    st%target_conv = target_conv
+    st%eff_radial = eff_radial
+    st%solver = solver
+    st%normalization = cfg%normalization
+    st%lmax = lmax ; st%ncoeff = ncoeff ; st%nmodes = nmodes
+    st%coeffAll = coeffAll
+    st%Tsolve = Tsolve
+    st%inc = inc
+    allocate(st%filled(nTx, nmodes), STAT=istat)
+    st%filled = .false.
+    call create_cvector(st%ggrid, st%e1d, EDGE)
+    call create_cvector(st%ggrid, st%h1d, FACE)
+
+    ! ---- the entries of eAllPrimary, and the solves now (fill) or on demand
     if (.not. eAllPrimary%allocated) call create_solnVectorMTX(nTx, eAllPrimary)
     do iTx = 1,nTx
        if (.not. inc(iTx)) then
@@ -1667,63 +1753,19 @@ contains
           cycle
        end if
        call create_solnVector(grid, iTx, eAllPrimary%solns(iTx), nPol=nmodes)
+       if (.not. fill_now) cycle
        do imode = 1,nmodes
-          c = coeffAll(:,imode,iTx)
-          call rescale_source_coeffs(c, lmax, target_conv)
-          call rescale_source_radial(c, lmax, solver, eff_radial, earth%r0)
-          if (solver == 'S1') then
-             call sourceField1d(earth,lmax,c,Tsolve(iTx),ggrid,h1d,e1d)
-          else
-             call sourceField1d_s2(earth,lmax,c,Tsolve(iTx),ggrid,h1d,e1d)
-          end if
-          call primary1d_native_to_modem(e1d, eMT, native, EGBERTKELBERT2012)
-          if (target_conv%modem_normalize) then
-             ! apply_modem_normalization's factor; d_air as in FWD1D
-             d_air = ggrid%r(1)*1.0d3 - earth%r0
-             Gnorm = 1.5_prec * sqrt(3.0_prec/(4.0_prec*PI)) * d_air
-             factor = 1.0_prec / dcmplx(0.0_prec, (2.0d0*PI/Tsolve(iTx))*MU_0*Gnorm)
-             eMT%x = factor*eMT%x ; eMT%y = factor*eMT%y ; eMT%z = factor*eMT%z
-          end if
-          ! east-west edges on a pole row have no length: not unknowns
-          do i = 1,grid%nx+1
-             if (abs(abs(grid%xEdge(i)) - 90.0d0) < 1.0d-10) eMT%y(i,:,:) = C_ZERO
-          end do
-          if (any(eMT%x /= eMT%x) .or. any(eMT%y /= eMT%y) .or. any(eMT%z /= eMT%z)) then
-             write(msg,'(a,i0,a,i0)') 'Primary1D: the primary field has NaN values, transmitter ',iTx, &
-                                      ', mode ',imode
-             call errStop(trim(msg))
-          end if
-          if (trim(cfg%normalization) == 'surface') then
-             ! E = 1 at the surface at the centre: the dominant horizontal
-             ! component, averaged over the two surface edges of the centre cell
-             ic = (grid%nx+1)/2 ; jc = (grid%ny+1)/2 ; k0 = grid%nzAir+1
-             ex_c = 0.5d0*(eMT%x(ic,jc,k0) + eMT%x(ic,jc+1,k0))
-             ey_c = 0.5d0*(eMT%y(ic,jc,k0) + eMT%y(ic+1,jc,k0))
-             if (abs(ex_c) >= abs(ey_c)) then
-                factor = ex_c
-             else
-                factor = ey_c
-             end if
-             if (abs(factor) == 0.0d0) then
-                write(msg,'(a,i0,a,i0,a)') 'Primary1D: primary_normalization = ''surface'': the field of '// &
-                     'transmitter ',iTx,', mode ',imode,' is zero at the surface of the centre cell'
-                call errStop(trim(msg))
-             end if
-             factor = 1.0d0/factor
-             eMT%x = factor*eMT%x ; eMT%y = factor*eMT%y ; eMT%z = factor*eMT%z
-          end if
-          eMT%grid => grid
-          eAllPrimary%solns(iTx)%pol(imode) = eMT
+          call fill_one(st, iTx, imode, eAllPrimary%solns(iTx)%pol(imode))
        end do
        if (verbose) then
           write(*,'(a,i0,a,es13.6,a,i0,a)') ' Primary1D: transmitter ',iTx,' (',Tsolve(iTx),' s): ', &
                nmodes,' modes'
        end if
     end do
-    call deall_cvector(e1d)
-    call deall_cvector(h1d)
-    call deall_cvector(eMT)
-    deallocate(c, STAT=istat)
+    if (verbose .and. .not. fill_now) then
+       write(*,'(a,i0,a)') ' Primary1D: the fields of the ',count(inc),' transmitters are computed '// &
+            'on demand, by each worker for the (transmitter, mode) tasks it solves'
+    end if
 
     ! ---- diagnostic outputs (rank 0): FWD1D's, on the same model, source and grid
     diag = verbose .and. (cfg%surface_output .or. cfg%qresponse_output .or. trim(cfg%output) /= 'off')
@@ -1759,14 +1801,158 @@ contains
        end if
     end if
 
-    ! the S1 solver caches its Legendre values for one grid
+    ! the S1 solver caches its Legendre values for one grid (the fills on
+    ! demand build them again, on the same grid)
     call legendre_deallocate_at_nodes()
     call legendre_deallocate_at_edges()
     deallocate(coeffAll, Tsolve, depths_km, logrho, inc, STAT=istat)
     deallocate(earth%layer, earth%sigma, STAT=istat)
     call deall_grid(ggrid)
+    if (fill_now) then
+       call free_state(st)
+    else
+       st%ready = .true.
+    end if
 
   end subroutine primary1d_compute
+
+  ! ***************************************************************************
+  ! * the primary of transmitter iTx, mode imode, from the state st, into e (an
+  ! * edge field on the ModEM grid): the 1D solve on the global view, the remap
+  ! * into ModEM's bookkeeping, the scale (primary_normalization), and the
+  ! * checks. The one routine for the fields computed at once and on demand.
+  subroutine fill_one(st, iTx, imode, e)
+    type(primary1d_state_t), intent(inout) :: st
+    integer, intent(in)                    :: iTx, imode
+    type(cvector), intent(inout)           :: e
+
+    type(cvector)                          :: eMT
+    complex(8), allocatable                :: c(:)
+    complex(8)                             :: factor, ex_c, ey_c
+    real(8)                                :: d_air, Gnorm
+    integer                                :: i, ic, jc, k0, istat
+    character(len=300)                     :: msg
+
+    allocate(c(st%ncoeff), STAT=istat)
+    c = st%coeffAll(:,imode,iTx)
+    call rescale_source_coeffs(c, st%lmax, st%target_conv)
+    call rescale_source_radial(c, st%lmax, st%solver, st%eff_radial, st%earth%r0)
+    if (st%solver == 'S1') then
+       call sourceField1d(st%earth,st%lmax,c,st%Tsolve(iTx),st%ggrid,st%h1d,st%e1d)
+    else
+       call sourceField1d_s2(st%earth,st%lmax,c,st%Tsolve(iTx),st%ggrid,st%h1d,st%e1d)
+    end if
+    call primary1d_native_to_modem(st%e1d, eMT, st%native, EGBERTKELBERT2012)
+    if (st%target_conv%modem_normalize) then
+       ! apply_modem_normalization's factor; d_air as in FWD1D
+       d_air = st%ggrid%r(1)*1.0d3 - st%earth%r0
+       Gnorm = 1.5_prec * sqrt(3.0_prec/(4.0_prec*PI)) * d_air
+       factor = 1.0_prec / dcmplx(0.0_prec, (2.0d0*PI/st%Tsolve(iTx))*MU_0*Gnorm)
+       eMT%x = factor*eMT%x ; eMT%y = factor*eMT%y ; eMT%z = factor*eMT%z
+    end if
+    ! east-west edges on a pole row have no length: not unknowns
+    do i = 1,st%grid%nx+1
+       if (abs(abs(st%grid%xEdge(i)) - 90.0d0) < 1.0d-10) eMT%y(i,:,:) = C_ZERO
+    end do
+    if (any(eMT%x /= eMT%x) .or. any(eMT%y /= eMT%y) .or. any(eMT%z /= eMT%z)) then
+       write(msg,'(a,i0,a,i0)') 'Primary1D: the primary field has NaN values, transmitter ',iTx, &
+                                ', mode ',imode
+       call errStop(trim(msg))
+    end if
+    if (trim(st%normalization) == 'surface') then
+       ! E = 1 at the surface at the centre: the dominant horizontal
+       ! component, averaged over the two surface edges of the centre cell
+       ic = (st%grid%nx+1)/2 ; jc = (st%grid%ny+1)/2 ; k0 = st%grid%nzAir+1
+       ex_c = 0.5d0*(eMT%x(ic,jc,k0) + eMT%x(ic,jc+1,k0))
+       ey_c = 0.5d0*(eMT%y(ic,jc,k0) + eMT%y(ic+1,jc,k0))
+       if (abs(ex_c) >= abs(ey_c)) then
+          factor = ex_c
+       else
+          factor = ey_c
+       end if
+       if (abs(factor) == 0.0d0) then
+          write(msg,'(a,i0,a,i0,a)') 'Primary1D: primary_normalization = ''surface'': the field of '// &
+               'transmitter ',iTx,', mode ',imode,' is zero at the surface of the centre cell'
+          call errStop(trim(msg))
+       end if
+       factor = 1.0d0/factor
+       eMT%x = factor*eMT%x ; eMT%y = factor*eMT%y ; eMT%z = factor*eMT%z
+    end if
+    eMT%grid => st%grid
+    e = eMT
+    st%filled(iTx, imode) = .true.
+    call deall_cvector(eMT)
+    deallocate(c, STAT=istat)
+  end subroutine fill_one
+
+  ! ***************************************************************************
+  ! * release a state (after the fields are all computed at once)
+  subroutine free_state(st)
+    type(primary1d_state_t), intent(inout) :: st
+    integer                                :: istat
+    call deall_cvector(st%e1d)
+    call deall_cvector(st%h1d)
+    if (associated(st%earth%layer)) deallocate(st%earth%layer, STAT=istat)
+    if (associated(st%earth%sigma)) deallocate(st%earth%sigma, STAT=istat)
+    nullify(st%earth%layer, st%earth%sigma)
+    call deall_grid(st%ggrid)
+    if (allocated(st%coeffAll)) deallocate(st%coeffAll)
+    if (allocated(st%Tsolve)) deallocate(st%Tsolve)
+    if (allocated(st%inc)) deallocate(st%inc)
+    if (allocated(st%filled)) deallocate(st%filled)
+    nullify(st%grid)
+    st%ready = .false.
+  end subroutine free_state
+
+  ! ***************************************************************************
+  ! * the primary of (iTx, imode) on demand, into e (eAllPrimary%solns(iTx)%
+  ! * pol(imode)): computed the first time it is asked for, if the type in
+  ! * this slot was set up with fill = .false.; otherwise nothing to do (the
+  ! * fields were computed at once, or read from a file). computed: whether it
+  ! * was computed by this call; seconds: the time it took.
+  subroutine primary1d_ensure(slot, iTx, imode, e, computed, seconds)
+    integer, intent(in)                    :: slot, iTx, imode
+    type(cvector), intent(inout)           :: e
+    logical, intent(out)                   :: computed
+    real(8), intent(out)                   :: seconds
+
+    type(timer_t)                          :: timer
+    character(len=200)                     :: msg
+    character(len=64)                      :: env
+    integer                                :: istat, fail_tx, fail_mode
+
+    computed = .false.
+    seconds = 0.0d0
+    if (slot < 1 .or. slot > PRIMARY1D_MAX_SLOTS) return
+    if (.not. pstate(slot)%ready) return
+    if (iTx < 1 .or. iTx > size(pstate(slot)%inc) .or. imode < 1 .or. imode > pstate(slot)%nmodes) then
+       write(msg,'(a,i0,a,i0,a)') 'Primary1D: no primary for transmitter ',iTx,', mode ',imode, &
+            ' (out of range)'
+       call errStop(trim(msg))
+    end if
+    if (.not. pstate(slot)%inc(iTx)) then
+       write(msg,'(a,i0,a)') 'Primary1D: transmitter ',iTx,' is not of the type set up in this slot'
+       call errStop(trim(msg))
+    end if
+    if (pstate(slot)%filled(iTx, imode)) return
+    ! test-only (testing/SFF/unit/run_step7.sh, T7.4): the environment variable
+    ! MODEM_SFF_TEST_FAIL = '<iTx> <imode>' makes the fill of that (transmitter,
+    ! mode) stop the run, so that an error on one worker can be shown to stop
+    ! every rank (errStop calls MPI_Abort)
+    call get_environment_variable('MODEM_SFF_TEST_FAIL', env, status=istat)
+    if (istat == 0 .and. len_trim(env) > 0) then
+       read(env, *, iostat=istat) fail_tx, fail_mode
+       if (istat == 0 .and. fail_tx == iTx .and. fail_mode == imode) then
+          write(msg,'(a,i0,a,i0)') 'Primary1D: MODEM_SFF_TEST_FAIL (test only): stop in the fill '// &
+               'of transmitter ',iTx,', mode ',imode
+          call errStop(trim(msg))
+       end if
+    end if
+    call reset_time(timer)
+    call fill_one(pstate(slot), iTx, imode, e)
+    seconds = elapsed_time(timer)
+    computed = .true.
+  end subroutine primary1d_ensure
 
   ! ***************************************************************************
   ! * FWD1D's "fake pole" recentering: an additive shift of every theta and

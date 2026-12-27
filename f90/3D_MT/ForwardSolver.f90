@@ -18,6 +18,7 @@ use solnspace
 use emsolve3d
 use transmitters
 use UserCtrl, only: SFF_NGROUPS, SFF_GROUP_TYPE
+use Primary1D, only: primary1d_ensure
 
 implicit none
 
@@ -42,6 +43,11 @@ logical, save, public   :: BC_FROM_E0_FILE = .false.
 !                      discretization, and the sensitivities do not use them).
 !                      Loading them a second time is an error (sff_lock_primary),
 !                      and so is an SFF solve before they are loaded.
+!                      The internal primary may be set up to be computed on
+!                      demand (under MPI, by each worker for the (transmitter,
+!                      mode) tasks it gets): sff_ensure_primary, before each use
+!                      of eAllPrimary in fwdSetup and fwdSolve, computes it the
+!                      first time (Primary1D's primary1d_ensure).
 logical, save, public   :: SFF_ON(SFF_NGROUPS) = .false.
 logical, save, public   :: SFF_PRIMARY_LOCKED = .false.
 
@@ -242,6 +248,23 @@ end subroutine unpack_BC_from_file
            call errStop('sff_lock_primary: the SFF primaries are fixed for the run; loaded twice')
        SFF_PRIMARY_LOCKED = .true.
    end subroutine sff_lock_primary
+
+   !**********************************************************************
+   ! The primary of (iTx, iMode), computed here the first time it is needed
+   ! when its type was set up for fields on demand (Mod3DMT, under MPI);
+   ! otherwise it is there already and this does nothing. The slot of a type
+   ! in Primary1D is its index in SFF_GROUP_TYPE.
+   subroutine sff_ensure_primary(iTx, iMode)
+       integer, intent(in) :: iTx, iMode
+       logical             :: computed
+       real(8)             :: seconds
+       if (.not. eAllPrimary%allocated) return
+       if (.not. eAllPrimary%solns(iTx)%allocated) return
+       call primary1d_ensure(sff_type_of(iTx), iTx, iMode, eAllPrimary%solns(iTx)%pol(iMode), &
+                             computed, seconds)
+       if (computed) write(*,'(a,a,i0,a,i0,a,f9.3,a)') trim(node_info), &
+           ' SFF: computed the primary of transmitter ', iTx, ', mode ', iMode, ' in ', seconds, ' s'
+   end subroutine sff_ensure_primary
 
    ! The index of transmitter iTx's type in SFF_GROUP_TYPE (1..SFF_NGROUPS)
    function sff_type_of(iTx) result(t)
@@ -816,6 +839,7 @@ end subroutine unpack_BC_from_file
                     call errStop('fwdSetup: an SFF solve before the primary fields are loaded')
                 if (.not. eAllPrimary%solns(iTx)%allocated) &
                     call errStop('fwdSetup: no primary field for an SFF transmitter')
+                call sff_ensure_primary(iTx, iMode)
                 E_P = eAllPrimary%solns(iTx)%pol(iMode)
                 !  set period, complete setup of 3D EM equation system
                 omega = txDict(iTx)%omega
@@ -933,6 +957,7 @@ end subroutine unpack_BC_from_file
       ! General b0%s = - ISIGN * i\omega\mu_0 (sigma-sigma1d) E1D already computed
       do iMode = 1,e0%nPol
          ! Extract primary solution again...
+         call sff_ensure_primary(iTx, e0%Pol_index(iMode))
          E_P = eAllPrimary%solns(iTx)%pol(e0%Pol_index(iMode))
 		   ! call forward solver, compute secondary field
          ! set the starting solution to zero

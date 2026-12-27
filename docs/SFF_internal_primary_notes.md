@@ -16,6 +16,34 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-27 (Step 7: MPI, the primary on demand)
+- **"Each rank computes only its own (iTx, iMode)" means on demand.** The master hands out
+  (transmitter, mode) tasks to whichever worker is free (`Master_job_Distribute_Taskes`),
+  so no worker knows its tasks in advance. Each worker computes the primary of a task the
+  first time it solves it (`sff_ensure_primary` in `fwdSetup` and `fwdSolve`, then
+  `primary1d_ensure`), once per rank; a later task of the same (transmitter, mode), in the
+  same job or the next, reuses it.
+- **The split:** `primary1d_compute(..., slot, fill)` does the setup on every rank: the
+  layered model (σ₁ᴅ, `sigmaPrimary`), the source, the conventions, every check that can stop
+  the run, and (rank 0) the report and the diagnostic files. With `fill = .false.` it keeps
+  what the solves need in `pstate(slot)`, one slot per transmitter type. Serial runs, and the
+  master when it writes the primary out (`primary_output = 'modem'`), fill everything at once
+  (`fill = .true.`). Both ways go through the same per-mode routine (`fill_one`), so the
+  fields are the same to the bit; the MPI tests check byte-identical output.
+- **The master solves nothing and computes no primary** unless it writes it out.
+- **Memory is unchanged:** every rank still holds `eAllPrimary` for all transmitters (zero
+  until filled). Not storing the others' entries would need the per-rank task bookkeeping
+  that the dynamic scheduler does not have; left as is.
+- **Cost:** about 0.03 s per (transmitter, mode) on the cylinder grid, against tens of seconds
+  per solve; the setup about 0.03 s. Step 7 saves the redundant work on many ranks, not
+  run time at this size.
+- **A test-only hook:** the environment variable `MODEM_SFF_TEST_FAIL = '<iTx> <imode>'`
+  stops the run in that fill (T7.4: an error on one worker stops every rank, through
+  `errStop` → `MPI_Abort`).
+- **Intel MPI on Windows:** `build_intel.bat ... sph-mpi` builds with Intel MPI;
+  `mpiexec -n N -localonly` runs it from Git Bash with the MPI `bin` and
+  `opt/mpi/libfabric/bin` on `PATH`.
+
 ### 2026-12-27 (Step 6: sensitivities and inversion with the default SFF)
 - **The `spherical_mt` default now covers every job that runs forward solves:** `-F`, `-I`,
   `-J`, `-M`, `-T`, `-x`, `-g`, `-A`, `-S` (`DEFAULT_JOBS` in `SFFConfig.f90`), in the
@@ -298,6 +326,13 @@ rely on. They are committed so that people and Claude read the same notes.
   the step **and** the user has approved it.
 
 ### Still open
+- **Reminder (user, 2026-12-27): rerun all the sensitivity and gradient tests separately,
+  later**, beyond the reduced Step 6 suite (2 periods × 11 sites): `-A J`, `-S`, `-g`, `-M`
+  vs `-F` differences, `-T`, and NLCG, with SFF on and off, on fuller data (all periods and
+  sites of the reduced and the full templates), with (E) and (U), and on both toolchains. Also
+  the two Step 6 tests not run: T6.4 (spherical vs Cartesian J patterns) and the inversion of
+  Cartesian-generated data on the (E) grid. Use solver tolerance 1e-10 for `-g`, `-M` and any
+  cross-compiler or SFF-vs-legacy inversion comparison (see the findings).
 - Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.
 
 ---

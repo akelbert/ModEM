@@ -5,8 +5,8 @@ The plan, the list of tests and the results log are in
 
 | script | what it does |
 |---|---|
-| `build_gnu.sh <src> <buildroot> cfg…` | WSL gfortran/OpenMPI builds into `<buildroot>/gnu-<cfg>` (`cart sph sph-dbg cart-mpi sph-mpi`) |
-| `build_intel.bat <src> <buildroot> cfg…` | the same with Windows ifx/Intel MPI (VS 2022 CMake/Ninja), into `intel-<cfg>` |
+| `build_gnu.sh <src> <buildroot> cfg…` | WSL gfortran/OpenMPI builds into `<buildroot>/gnu-<cfg>` (`cart sph sph-dbg cart-mpi sph-mpi`); `FORM=MF\|SP\|SP2` (default SP2) picks the forward formulation, and MF and SP build into `gnu-mf-<cfg>`, `gnu-sp-<cfg>` |
+| `build_intel.bat <src> <buildroot> cfg…` | the same with Windows ifx/Intel MPI (VS 2022 CMake/Ninja), into `intel-<cfg>` (`FORM` in the environment: `intel-mf-<cfg>`, `intel-sp-<cfg>`) |
 | `run_cases.sh <gnu\|intel> <buildroot> <runroot> cases\|all` | forward cases B1–B3 (header lists them) |
 | `compare_dat.py a.dat b.dat [--identical]` | compares two ModEM data files: rel/phase differences and worst sites |
 | `analytic_halfspace.py <template> <out> [--rho ρ \| --prm layered.prm]` | analytic plane-wave impedance of a halfspace (B1) or of a layered global1d `.prm` |
@@ -23,6 +23,10 @@ The plan, the list of tests and the results log are in
 | `unit/run_step5.sh <buildroot>` | Step 5 tests T5.1–T5.6 (the per-type configuration: `&forward`, `&forward_mt`, ..., the `spherical_mt` preset and default, the report, `namelist.resolved.nl`, the refusals, mixed MT + TIDE data, and the default vs Cartesian on the (EK) cylinder); `TC=intel` for ifx, which also compares with the gnu run |
 | `unit/surface_e.py cart <sph> <cart> <hs_sph> <hs_cart>`, `norm <none> <modem>`, `surface <surf> <surf_air2> <modem> <modem_air2>` | T5.3: the surface field vs Cartesian (per-cell surface / top-of-air transfer, the halfspace geometry factor divided out); `'none'` / `'modem'` = iωμ₀G; `'surface'`: E = 1 at the surface at the centre for two air thicknesses, and the same field in the earth (see the section below) |
 | `unit/run_step6.sh <buildroot>` | Step 6 tests T6.1–T6.6 (`-A J`, `-S`, `-g`, `-M` against `-F` differences, a 5-iteration `-I` NLCG, each with the default SFF and with `SFF = .false.`; MPI np=4 vs serial when `<buildroot>/gnu-sph-mpi` exists); `TC=intel` for ifx, which also compares with the gnu run |
+| `unit/run_step7.sh <buildroot>` | Step 7 tests T7.1–T7.4 (the primary under MPI, computed on demand: `-F`, `-M`, `-T` at np = 2, 3, 5 byte-identical to serial; every (transmitter, mode) computed once per rank; `primary_output = 'modem'` on the master; `SFF = .false.`; an error in the primary stops every rank); `TC=intel` for ifx and Intel MPI, which also compares with the gnu run |
+| `unit/mpi_primary_check.py <log> [--none]` | T7.2: from an MPI run's output, each rank computed each (transmitter, mode) primary at most once and only for its own tasks; `--none`: no primary was computed |
+| `unit/run_adjoint_matrix.sh <buildroot>` | the `-A J, Q, L, P, S` symmetry tests and the `-g` gradient test over MF, SP, SP2 × Cartesian, spherical (default SFF and `SFF = .false.`) × serial, MPI; MF in spherical coordinates checks the refusal; `TC=intel`, `FORMS`, `NP`; results in `<buildroot>/adjmat[-intel]/results.tsv` (report: `docs/adjoint_gradient_test_report.md`) |
+| `unit/adj_parse.py <J\|L\|P\|Q\|S\|g> <log> [tol]`, `same <test> <a> <b> [tol]` | the two numbers of a `-A` or `-g` log and their relative difference, PASS/FAIL at `tol`; `same`: two runs (MPI and serial) give the same numbers |
 | `unit/make_dmodel.py <model.rho> <out.rho> [amp] [--add]` | a smooth model perturbation (a Gaussian blob of amplitude `amp` in ln ρ, LOGE) on the grid of a `.rho`; `--add` writes the model plus the blob |
 | `unit/make_synthetic.py <pred.dat> <out.dat> [--error 0.02] [--noise] [--seed 1]` | synthetic data from a predicted `.dat`: errors `error`·√\|ZxyZyx\| per site and period, and with `--noise` seeded Gaussian noise of that size |
 | `unit/nlcg_rms.py <NLCG log> [--check] [--compare <other log> <tol>]` | T6.5/T6.6: the rms sequence of an NLCG log; `--check`: the penalty never increases at a fixed λ and the rms falls; `--compare`: the same sequence as another run within `tol` |
