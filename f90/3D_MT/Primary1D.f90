@@ -22,7 +22,7 @@
 !   OUTPUT_QRESPONSE      primary_qresponse_output
 !   fake pole (args 5,6)  none: cfg%fake_center, test-only (see below)
 !   layered model (arg 1) primary_model_file (&forward)
-!   source file (arg 2)   external_source_file (&forward); empty = MT preset
+!   source file (arg 2)   primary_source_file (&forward); empty = MT preset
 !
 ! FWD1D's fake pole (a translation of the grid, not a rotation) is not a
 ! namelist key: ModEM never moves the grid or the data. It is kept as
@@ -38,7 +38,7 @@
 ! Step 3 (this version) computes the primary for the SFF (primary1d_compute):
 ! the layered model from primary_model_file (a global1d .prm, or a laterally
 ! uniform ModEM .rho), the source (use a: the MT preset rotated to the region
-! centre; use b: external_source_file, unmodified), the solve on the ModEM
+! centre; use b: primary_source_file, unmodified), the solve on the ModEM
 ! grid's global view (setup_global_grid), and the fill of eAllPrimary and
 ! sigmaPrimary. Step 4: the depth-averaged model (primary_model = 'average',
 ! primary1d_average_model), which then takes the .rho route. In each earth
@@ -1373,10 +1373,10 @@ contains
   ! * the internal 1D primary of the SFF: fills sigmaPrimary (the layered model
   ! * on the grid) and eAllPrimary(iTx)%pol(iMode) (the primary E on the edges
   ! * of the ModEM grid) for every transmitter of txDict.
-  ! *  use (a), no external_source_file: the MT preset rotated to the region
+  ! *  use (a), no primary_source_file: the MT preset rotated to the region
   ! *    centre; every transmitter must have 2 polarizations. The coefficients
   ! *    are defined in the EGBERTKELBERT2012 basis.
-  ! *  use (b), external_source_file: its coefficients as read (no rotation,
+  ! *  use (b), primary_source_file: its coefficients as read (no rotation,
   ! *    no rescale), in source_convention; its periods must include every
   ! *    transmitter's period (rel 1e-6) with nPol modes each.
   ! * The field is put in ModEM's bookkeeping (EGBERTKELBERT2012: e^{-iwt},
@@ -1444,8 +1444,8 @@ contains
        if (inc(iTx) .and. (.not. use_b)) then
           if (trim(txDict(iTx)%tx_type) /= 'MT' .and. trim(txDict(iTx)%tx_type) /= 'SFF') then
              write(msg,'(a,i0,a)') 'Primary1D: transmitter ',iTx,' is '//trim(txDict(iTx)%tx_type)// &
-                  ': the MT preset (no external_source_file) is a plane-wave source for MT transmitters.'// &
-                  ' Give an external_source_file (use b)'
+                  ': the MT preset (no primary_source_file) is a plane-wave source for MT transmitters.'// &
+                  ' Give a primary_source_file (use b)'
              call errStop(trim(msg))
           end if
        end if
@@ -1456,7 +1456,7 @@ contains
        select case (trim(conv_name))
        case ('EGBERTKELBERT2012', 'EGBERTKELBERT2012_MODEM')
        case default
-          call errStop('Primary1D: the MT preset (no external_source_file) is defined in the '// &
+          call errStop('Primary1D: the MT preset (no primary_source_file) is defined in the '// &
                        'EGBERTKELBERT2012 basis; source_convention must be ''auto'', '// &
                        '''EGBERTKELBERT2012'' or ''EGBERTKELBERT2012_MODEM'' (got '''//trim(conv_name)//''')')
        end select
@@ -1476,7 +1476,7 @@ contains
           if (.not. inc(iTx)) cycle
           if (txDict(iTx)%nPol /= 2) then
              write(msg,'(a,i0,a,i0,a)') 'Primary1D: the MT preset has 2 modes, but transmitter ',iTx, &
-                  ' has ',txDict(iTx)%nPol,' polarizations; give an external_source_file (use b)'
+                  ' has ',txDict(iTx)%nPol,' polarizations; give a primary_source_file (use b)'
              call errStop(trim(msg))
           end if
        end do
@@ -1523,7 +1523,7 @@ contains
           end do
           if (.not. found) then
              write(msg,'(a,i0,a,es14.6,a)') 'Primary1D: transmitter ',iTx,' (period ',txDict(iTx)%period, &
-                  ' s) has no period block in the external_source_file '//trim(cfg%source_file)
+                  ' s) has no period block in the primary_source_file '//trim(cfg%source_file)
              call errStop(trim(msg))
           end if
           ! as for a primary field file (read_solnVectorMTX), the source file
@@ -1531,12 +1531,12 @@ contains
           ! data reader sets nPol = 2); any other transmitter type must match
           if (txDict(iTx)%nPol /= nmodes .and. trim(txDict(iTx)%tx_type) == 'SFF') then
              if (verbose) write(*,'(a,i0,a,i0,a,i0,a)') ' Primary1D: transmitter ',iTx,': nPol ', &
-                  txDict(iTx)%nPol,' -> ',nmodes,' (the modes of the external_source_file)'
+                  txDict(iTx)%nPol,' -> ',nmodes,' (the modes of the primary_source_file)'
              txDict(iTx)%nPol = nmodes
           end if
           if (txDict(iTx)%nPol /= nmodes) then
              write(msg,'(a,i0,a,i0,a,i0,a)') 'Primary1D: transmitter ',iTx,' has ',txDict(iTx)%nPol, &
-                  ' polarizations, but the external_source_file has ',nmodes,' modes per period: '// &
+                  ' polarizations, but the primary_source_file has ',nmodes,' modes per period: '// &
                   trim(cfg%source_file)
              call errStop(trim(msg))
           end if

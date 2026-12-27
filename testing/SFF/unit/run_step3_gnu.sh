@@ -92,7 +92,7 @@ namelist nl_A_U.nl ../layered_U.prm
 namelist nl_A_U_s2.nl ../layered_U.prm -- "primary_solver = 'S2'"
 namelist nl_A_E.nl ../layered_E.prm
 namelist nl_B_U.nl model.rho
-namelist nl_C_U.nl ../layered_U.prm "external_source_file = '../MTsource.3per3mode.prm'"
+namelist nl_C_U.nl ../layered_U.prm "primary_source_file = '../MTsource.3per3mode.prm'"
 namelist nl_hs.nl model.rho
 namelist nl_cyl.nl ../hs_U.rho
 { echo "&forward"; echo "  SFF = .true."; echo "  primary_model = 'file'"; echo "  primary_model_file = '../hs_U.rho'"

@@ -40,13 +40,13 @@ module UserCtrl
   integer, parameter          :: SFF_NKEYS = 7   ! the string keys of sff_keys_t
   character(len=24), parameter :: SFF_KEY_NAME(SFF_NKEYS) = &
        [character(len=24) :: 'preset', 'primary_model', 'primary_model_file', 'primary_field', &
-                             'primary_field_file', 'external_source_file', 'primary_normalization']
+                             'primary_field_file', 'primary_source_file', 'primary_normalization']
 
   type :: sff_keys_t
      logical       :: SFF_set = .false.   ! the group sets SFF
      logical       :: SFF = .false.
      ! preset, primary_model, primary_model_file, primary_field,
-     ! primary_field_file, external_source_file, primary_normalization
+     ! primary_field_file, primary_source_file, primary_normalization
      character(80) :: key(SFF_NKEYS) = SFF_UNSET
   end type sff_keys_t
 
@@ -1232,12 +1232,12 @@ Contains
      ! Namelist - &forward - section
      logical :: SFF
      character(len=80) :: preset, primary_model, primary_model_file, primary_field
-     character(len=80) :: primary_field_file, external_source_file, primary_normalization
+     character(len=80) :: primary_field_file, primary_source_file, primary_normalization
      character(len=80) :: esoln_output
 
      namelist /forward/ SFF, preset, primary_model, primary_model_file, &
                         primary_field, primary_field_file, &
-                        esoln_output, external_source_file, &
+                        esoln_output, primary_source_file, &
                         primary_normalization
 
      esoln_output = ctrl % esoln_output
@@ -1289,14 +1289,14 @@ Contains
         SFF = sff0
         preset = SFF_UNSET; primary_model = SFF_UNSET; primary_model_file = SFF_UNSET
         primary_field = SFF_UNSET; primary_field_file = SFF_UNSET
-        external_source_file = SFF_UNSET; primary_normalization = SFF_UNSET
+        primary_source_file = SFF_UNSET; primary_normalization = SFF_UNSET
      end subroutine init_keys
 
      subroutine store_keys(k)
         type(sff_keys_t), intent(inout) :: k
         k % SFF = SFF
         k % key = [character(len=80) :: preset, primary_model, primary_model_file, primary_field, &
-                   primary_field_file, external_source_file, primary_normalization]
+                   primary_field_file, primary_source_file, primary_normalization]
      end subroutine store_keys
 
   end subroutine process_nml_section_forward
@@ -1318,18 +1318,18 @@ Contains
 
      logical :: SFF
      character(len=80) :: preset, primary_model, primary_model_file, primary_field
-     character(len=80) :: primary_field_file, external_source_file, primary_normalization
+     character(len=80) :: primary_field_file, primary_source_file, primary_normalization
 
      namelist /forward_mt/ SFF, preset, primary_model, primary_model_file, primary_field, &
-                           primary_field_file, external_source_file, primary_normalization
+                           primary_field_file, primary_source_file, primary_normalization
      namelist /forward_csem/ SFF, preset, primary_model, primary_model_file, primary_field, &
-                             primary_field_file, external_source_file, primary_normalization
+                             primary_field_file, primary_source_file, primary_normalization
      namelist /forward_tide/ SFF, preset, primary_model, primary_model_file, primary_field, &
-                             primary_field_file, external_source_file, primary_normalization
+                             primary_field_file, primary_source_file, primary_normalization
      namelist /forward_global/ SFF, preset, primary_model, primary_model_file, primary_field, &
-                               primary_field_file, external_source_file, primary_normalization
+                               primary_field_file, primary_source_file, primary_normalization
      namelist /forward_sff/ SFF, preset, primary_model, primary_model_file, primary_field, &
-                            primary_field_file, external_source_file, primary_normalization
+                            primary_field_file, primary_source_file, primary_normalization
 
      gname = SFF_GROUP_NAME(ig)
      ! two reads, from opposite initial SFF values: they differ only if SFF is
@@ -1338,7 +1338,7 @@ Contains
         SFF = (pass == 2)
         preset = SFF_UNSET; primary_model = SFF_UNSET; primary_model_file = SFF_UNSET
         primary_field = SFF_UNSET; primary_field_file = SFF_UNSET
-        external_source_file = SFF_UNSET; primary_normalization = SFF_UNSET
+        primary_source_file = SFF_UNSET; primary_normalization = SFF_UNSET
         if (pass == 2) rewind(nl_fid)
         select case (ig)
         case (1); read(nl_fid, nml=forward_mt, iostat=iostat, iomsg=iomsg)
@@ -1355,7 +1355,7 @@ Contains
         if (pass == 1) then
            ctrl % sff_keys(ig) % SFF = SFF
            ctrl % sff_keys(ig) % key = [character(len=80) :: preset, primary_model, primary_model_file, &
-                primary_field, primary_field_file, external_source_file, primary_normalization]
+                primary_field, primary_field_file, primary_source_file, primary_normalization]
         else
            ctrl % sff_keys(ig) % SFF_set = (SFF .eqv. ctrl % sff_keys(ig) % SFF)
            if (.not. ctrl % sff_keys(ig) % SFF_set) ctrl % sff_keys(ig) % SFF = .false.
@@ -1387,7 +1387,7 @@ Contains
       write(nl_fid, '(a)') '    !   primary_model_file = "..."              when primary_model = "file"'
       write(nl_fid, '(a)') '    !   primary_field = "compute" | "file"      the primary E-field (compute: spherical build)'
       write(nl_fid, '(a)') '    !   primary_field_file = "..."              when primary_field = "file" (.esoln)'
-      write(nl_fid, '(a)') '    !   external_source_file = "..."            spherical-harmonic source (use b); needed for'
+      write(nl_fid, '(a)') '    !   primary_source_file = "..."            spherical-harmonic source (use b); needed for'
       write(nl_fid, '(a)') '    !                                           a computed primary of non-MT transmitters'
       write(nl_fid, '(a)') '    !   primary_normalization = "auto" | "modem" | "none"'
       write(nl_fid, '(a)') '/'
@@ -1407,7 +1407,7 @@ Contains
       write(nl_fid, '(a)') '/'
       write(nl_fid, '(a)') '&forward_tide'
       write(nl_fid, '(a)') '    ! TIDE transmitters (and likewise &forward_csem, &forward_global): their own source'
-      write(nl_fid, '(a)') '    ! unless SFF = .true., which needs external_source_file or primary_field = "file".'
+      write(nl_fid, '(a)') '    ! unless SFF = .true., which needs primary_source_file or primary_field = "file".'
       write(nl_fid, '(a)') '    SFF = .false.'
       write(nl_fid, '(a)') '/'
 

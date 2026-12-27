@@ -60,7 +60,7 @@ nlw nl_mt_preset.nl  "&forward_mt" "  preset = 'spherical_mt'" "/"
 nlw nl_mt_none.nl    "&forward_mt" "  preset = 'spherical_mt'" "  primary_normalization = 'none'" "/"
 nlw nl_all_preset.nl "&forward" "  preset = 'spherical_mt'" "/"
 TIDE_ON=("&forward_tide" "  SFF = .true." "  primary_model = 'average'" "  primary_field = 'compute'")
-nlw nl_tide_src.nl   "${TIDE_ON[@]}" "  external_source_file = 'tide_source_1mode.prm'" "/" \
+nlw nl_tide_src.nl   "${TIDE_ON[@]}" "  primary_source_file = 'tide_source_1mode.prm'" "/" \
                      "&primary1d" "  primary_output = 'modem'" "/"
 # refused
 nlw nl_all_bare.nl   "&forward" "  SFF = .true." "/"
@@ -69,7 +69,7 @@ nlw nl_conflict.nl   "&forward" "  SFF = .false." "/" "&forward_mt" "  preset = 
 nlw nl_tide_preset.nl "&forward_tide" "  preset = 'spherical_mt'" "/"
 nlw nl_mt_nosff.nl   "&forward_mt" "  primary_normalization = 'none'" "/"
 nlw nl_mt_preset_off.nl "&forward_mt" "  preset = 'spherical_mt'" "  SFF = .false." "/"
-nlw nl_mt_preset_src.nl "&forward_mt" "  preset = 'spherical_mt'" "  external_source_file = 'x.prm'" "/"
+nlw nl_mt_preset_src.nl "&forward_mt" "  preset = 'spherical_mt'" "  primary_source_file = 'x.prm'" "/"
 nlw nl_bad_preset.nl "&forward_mt" "  preset = 'spherical'" "/"
 # accepted with a note
 nlw nl_mt_off_keys.nl "&forward_mt" "  SFF = .false." "  primary_model = 'average'" "/"
@@ -190,13 +190,13 @@ for f in mix_src/Primary1D.MT.s1.EGBERTKELBERT2012_MODEM.esoln mix_src/Primary1D
 done
 echo "--- refusals"
 refused r_all_bare     "$SPH" "$DU"   nl_all_bare.nl   "&forward: SFF = .true. needs primary_model primary_field"
-refused r_tide_nosrc   "$SPH" "$DMIX" nl_tide_nosrc.nl "TIDE transmitters: a computed primary needs an external_source_file (use b)"
+refused r_tide_nosrc   "$SPH" "$DMIX" nl_tide_nosrc.nl "TIDE transmitters: a computed primary needs a primary_source_file (use b)"
 refused r_conflict     "$SPH" "$DMIX" nl_conflict.nl   "so the &forward_<type> groups must not set it too (found in &forward_mt)"
 refused r_all_preset   "$SPH" "$DMIX" nl_all_preset.nl "the data also have TIDE transmitters"
 refused r_tide_preset  "$SPH" "$DMIX" nl_tide_preset.nl "&forward_tide: preset = 'spherical_mt' is for MT transmitters"
 refused r_mt_nosff     "$SPH" "$DU"   nl_mt_nosff.nl   "&forward_mt sets primary_normalization but not SFF"
 refused r_preset_off   "$SPH" "$DU"   nl_mt_preset_off.nl "SFF = .false. contradicts preset = 'spherical_mt'"
-refused r_preset_src   "$SPH" "$DU"   nl_mt_preset_src.nl "external_source_file must be left out"
+refused r_preset_src   "$SPH" "$DU"   nl_mt_preset_src.nl "primary_source_file must be left out"
 refused r_bad_preset   "$SPH" "$DU"   nl_bad_preset.nl "preset must be 'spherical_mt' or 'none'"
 if run r_cart_preset "$CART" "$TESTDATA/Halfspace.rho" "$DC" nl_mt_preset.nl > /dev/null; then
     echo "FAIL  r_cart_preset: the Cartesian build ran preset = 'spherical_mt'"; NFAIL=$((NFAIL+1))

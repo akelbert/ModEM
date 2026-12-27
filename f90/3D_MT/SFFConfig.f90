@@ -9,7 +9,7 @@
 !   &forward_mt, &forward_csem, &forward_tide, &forward_global, &forward_sff
 !                     apply to one transmitter type each
 ! with the keys SFF, preset, primary_model, primary_model_file, primary_field,
-! primary_field_file, external_source_file, primary_normalization.
+! primary_field_file, primary_source_file, primary_normalization.
 !
 ! Rules (docs/SFF_internal_primary_notes.md, Step 5):
 !  * A type takes its group &forward_<type> if that sets any key, else &forward
@@ -17,13 +17,13 @@
 !    &forward_<type> group are an error: one place says what applies.
 !  * preset = 'spherical_mt' (in &forward_mt, or in &forward when every type in
 !    the data is MT): SFF on; primary_model = 'average', primary_field =
-!    'compute', the MT plane-wave source (no external_source_file),
+!    'compute', the MT plane-wave source (no primary_source_file),
 !    primary_normalization = 'auto'. Keys set with it override those values,
-!    except SFF = .false. and external_source_file (errors). An error in the
+!    except SFF = .false. and primary_source_file (errors). An error in the
 !    Cartesian build.
 !  * Without a preset a group must set SFF. SFF = .true. needs primary_model and
 !    primary_field; a computed primary of a non-MT type needs an
-!    external_source_file (use b). With SFF = .false. the other keys are
+!    primary_source_file (use b). With SFF = .false. the other keys are
 !    ignored (with a warning).
 !  * The default, when no group sets anything: MT transmitters get the
 !    spherical_mt preset in the spherical build, for -F runs without boundary
@@ -72,7 +72,7 @@ module SFFConfig
   type(sff_type_cfg_t), public, save, target :: sffCfg(SFF_NGROUPS)
 
   ! the spherical_mt preset values (preset, primary_model, primary_model_file,
-  ! primary_field, primary_field_file, external_source_file, primary_normalization)
+  ! primary_field, primary_field_file, primary_source_file, primary_normalization)
   character(len=16), parameter :: PRESET_VALUE(SFF_NKEYS) = &
        [character(len=16) :: 'spherical_mt', 'average', 'none', 'compute', 'none', 'none', 'auto']
 
@@ -118,8 +118,8 @@ contains
     end if
     if (job_E .and. any(set)) then
        call errStop('Namelist: the -E job takes its primary from the command line; '// &
-                    'remove the forward configuration keys (SFF, preset, primary_*, external_source_file, '// &
-                    'primary_normalization) from &forward and &forward_<type>.')
+                    'remove the forward configuration keys (SFF, preset and the primary_* keys)'// &
+                    ' from &forward and &forward_<type>.')
     end if
 
     do t = 1, SFF_NGROUPS
@@ -242,7 +242,7 @@ contains
        if (is_set(k%key(K_SOURCE))) then
           if (.not. is_none(k%key(K_SOURCE))) then
              call errStop(trim(gname)//": preset = 'spherical_mt' uses the MT plane-wave source, so "// &
-                          "external_source_file must be left out (set preset = 'none' and SFF = .true. "// &
+                          "primary_source_file must be left out (set preset = 'none' and SFF = .true. "// &
                           "for a source file)")
           end if
        end if
@@ -382,7 +382,7 @@ contains
     if (trim(pf) == 'file') call need_file(K_FIELD_FILE, 'primary_field_file')
     if (.not. is_none(c%value(K_SOURCE))) then
        inquire(file=trim(c%value(K_SOURCE)), exist=exists)
-       if (.not. exists) call errStop(trim(who)//': external_source_file not found: '//trim(c%value(K_SOURCE)))
+       if (.not. exists) call errStop(trim(who)//': primary_source_file not found: '//trim(c%value(K_SOURCE)))
     end if
     ! the MT preset source is a plane wave: for MT transmitters (and the
     ! raw-field SFF type) only
@@ -390,7 +390,7 @@ contains
        select case (trim(SFF_GROUP_TYPE(t)))
        case ('MT', 'SFF')
        case default
-          call errStop(trim(who)//': a computed primary needs an external_source_file (use b); the MT '// &
+          call errStop(trim(who)//': a computed primary needs a primary_source_file (use b); the MT '// &
                        'plane-wave source applies to MT transmitters only. Or give primary_field = ''file''.')
        end select
     end if

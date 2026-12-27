@@ -16,12 +16,19 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-26 (after Step 5: the source key's name, the B3 baselines)
+- **`external_source_file` is now `primary_source_file`** (user decision), the name of the
+  other primary keys. A straight rename: `upstream/develop` declares the old key but does not
+  use it, so no namelist depends on it.
+- **The B3 baselines are in git** (user decision): `testing/SFF/baseline/<toolchain>/`
+  `sph_E2mode.dat` (31 MB) and `sph_E2mode_raw.dat`.
+
 ### 2026-12-26 (Step 5: the forward configuration per transmitter type)
 - **Namelist groups per type** (user decision): `&forward` applies to every transmitter type
   in the run; `&forward_mt`, `&forward_csem`, `&forward_tide`, `&forward_global` and
   `&forward_sff` apply to one type each. They can hold more than the SFF keys later. The SFF
   keys in each group: `SFF`, `preset`, `primary_model[_file]`, `primary_field[_file]`,
-  `external_source_file`, `primary_normalization`. `&forward` keeps `esoln_output`. Setting
+  `primary_source_file`, `primary_normalization`. `&forward` keeps `esoln_output`. Setting
   SFF keys in `&forward` and in a `&forward_<type>` group in the same file is an error.
 - **`preset = 'spherical_mt'`** (user decision) turns the SFF on, so `SFF` need not be set,
   and sets `primary_model = 'average'`, `primary_field = 'compute'`, no source file, and
@@ -31,7 +38,7 @@ rely on. They are committed so that people and Claude read the same notes.
   with it.
 - **Nothing is assumed from a missing group** (user requirement). Without a preset, a group
   that sets any key must set `SFF`. `SFF = .true.` must also give `primary_model` and
-  `primary_field`. A non-MT type with `'compute'` and no `external_source_file` is an error.
+  `primary_field`. A non-MT type with `'compute'` and no `primary_source_file` is an error.
   With no group for a type:
   - MT gets `spherical_mt` only in a spherical-build `-F` run with no file boundary
     conditions (nested, RHS, E0); otherwise the legacy boundary conditions, with the reason
@@ -136,7 +143,7 @@ rely on. They are committed so that people and Claude read the same notes.
   See the finding below.
 
 ### 2026-12-25 (Step 2 implementation)
-- **The use-(b) source file is `&forward`'s existing `external_source_file`**, not a new
+- **The use-(b) source file is `&forward`'s existing `external_source_file`** (renamed `primary_source_file` after Step 5), not a new
   `primary_source_file`. The key already existed, unused by any code, with the comment "set up an
   external source in spherical harmonics". Its old default `'n'` and `'none'` mean no file. To be
   confirmed by the user; renaming is one line in `UserCtrl.f90`.
@@ -251,7 +258,6 @@ rely on. They are committed so that people and Claude read the same notes.
   the step **and** the user has approved it.
 
 ### Still open
-- Rename `external_source_file` to `primary_source_file`? (asked, not decided)
 - A `primary_normalization` that puts E = 1 (or H = 1) at the surface of the 1D primary at the
   region centre, independent of the air layers (proposed after Step 5, not decided).
 - Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.

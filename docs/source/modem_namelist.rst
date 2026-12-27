@@ -8,7 +8,7 @@ options. So far, this name list is completely optional; however, it may provide
 some features which are convenient and useful.
 
 A Fortran namelist is a file that can provide input for Fortran executables.
-The ModEM namelist must be named ``modem.namelist.nl`` and must be present in
+The ModEM namelist must be named ``namelist.modem.nl`` and must be present in
 the same directory as you run the ModEM executable.
 
 A copy of the ModEM namelist is listed below, but you can also use a ModEM
@@ -18,7 +18,7 @@ executable by using the ``-N`` command line argument:
 
     $ ./Mod3DMT_SP2 -N
 
-This will create a file named ``modem.namelist.nl`` in the current directory.
+This will create a file named ``namelist.modem.nl`` in the current directory.
 If this file already exists, ModEM will *not* create this file.
 
 Each namelist section is optional and can be omitted completely if desired.
@@ -42,13 +42,14 @@ Each namelist section is optional and can be omitted completely if desired.
          efield_output_format = 'binary'
      /
      &forward
+         esoln_output = 'ALL'
+     /
+     &forward_mt
+         ! spherical build; the Cartesian build writes SFF = .false. here
+         preset = 'spherical_mt'
+     /
+     &forward_tide
          SFF = .false.
-         primary_model = 'file'
-         primary_model_file = 'none'
-         primary_field = 'file'
-         primary_field_file = 'none'
-         esoln_output = 'none'
-         external_source_file = 'none'
      /
 
 
@@ -87,42 +88,73 @@ settings Section
    :ref:`h2-covariance-type`.
 
 
-forward Section
+forward Sections
 ~~~~~~~~~~~~~~~~
 
+The forward computation is configured per transmitter type. ``&forward``
+applies to every transmitter type in the run; ``&forward_mt``,
+``&forward_csem``, ``&forward_tide``, ``&forward_global`` and
+``&forward_sff`` apply to one type each. The configuration keys below can be
+set in ``&forward`` or in the type groups, but not in both in one file.
+``esoln_output`` is a ``&forward`` key only.
 
-.. table :: &forward namelist options 
+Nothing is assumed from a missing group:
+
+* MT transmitters in a ``-F`` run of the spherical build, without nested, RHS
+  or E0 boundary files, get ``preset = 'spherical_mt'``. Otherwise MT
+  transmitters keep the quasi-1D boundary conditions.
+* CSEM, TIDE and GLOBAL transmitters keep their own source.
+* SFF transmitters need a group.
+* An ``-E`` run takes its primary from the command line, and the keys below
+  are an error there.
+
+Every run prints the configuration of each transmitter type, with where each
+value came from, and writes it to ``namelist.resolved.nl``. Used as
+``namelist.modem.nl``, that file reproduces the run.
+
+.. table :: &forward and &forward_<type> namelist options
     :widths: 15 15 7 30
 
-    +--------------------+-------------------+-----------+---------------------------------------------------------------+
-    | Name               | Values            | Default   | Description                                                   |
-    +====================+===================+===========+===============================================================+
-    | SFF                | .true., .false.   | .false.   | .true. forces the secondary field formulation                 |
-    +--------------------+-------------------+-----------+---------------------------------------------------------------+
-    | primary_model      | 'file', 'average' | 'file'    | Source of the 1D model.                                       |
-    |                    |                   |           | 'file': Read from the specified at primary_model_file.        |
-    |                    |                   |           | 'average': 'Avg Description'.                                 |
-    |                    |                   |           | Only applicable if 'SFF' is .true.                            |
-    +--------------------+-------------------+-----------+---------------------------------------------------------------+
-    | primary_model_file | Path to primary   | 'none'    | Path to primary model file to use for SFF.                    |
-    |                    | model file        |           | Only applicable if 'SFF' is .true. AND 'primary_model'        |
-    |                    |                   |           | is set to 'file'                                              |
-    +--------------------+-------------------+-----------+---------------------------------------------------------------+
-    | primary_field      | 'file', 'compute' | 'file'    | Source of the primary E-Field: 'file': read from file         |
-    |                    |                   |           | specified in primary_field_file. 'compute': compute           |
-    |                    |                   |           | the primary field internally.                                 |
-    |                    |                   |           | Only applicable if 'SFF' is .ture.                            |
-    +--------------------+-------------------+-----------+---------------------------------------------------------------+
-    | primary_field_file | Path to primary   | 'none'    | Path to primary E-Field file to use for SFF. Only             |
-    |                    | field file        |           | applicable if SFF is true and primary_field_file              |
-    |                    |                   |           | is set to 'file'                                              |
-    +--------------------+-------------------+-----------+---------------------------------------------------------------+
-    | esoln_output       | 'ALL',            | 'ALL'     | EM solution output granularity.                               |
-    |                    | 'PER_PERIOD',     |           | 'All': Write all esolns output into one file.                 |
-    |                    | 'PER_PERIOD_MODE' |           | 'PER_PERIOD': Write esolns output into a file for each period |
-    |                    |                   |           | 'PER_PERIOD_MODE': Write esolns into a file for each period   |
-    |                    |                   |           | and mode.                                                     |
-    +--------------------+-------------------+-----------+---------------------------------------------------------------+
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | Name                  | Values            | Default   | Description                                                   |
+    +=======================+===================+===========+===============================================================+
+    | SFF                   | .true., .false.   | (none)    | The secondary field formulation, on or off. Must be set in a  |
+    |                       |                   |           | group that sets any other key, unless the group sets a preset.|
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | preset                | 'spherical_mt',   | 'none'    | 'spherical_mt': SFF on, primary_model = 'average',            |
+    |                       | 'none'            |           | primary_field = 'compute', the MT plane-wave source,          |
+    |                       |                   |           | primary_normalization = 'auto'. Keys set next to it override  |
+    |                       |                   |           | it. Only in &forward_mt (or &forward with MT data only), and  |
+    |                       |                   |           | only in the spherical build.                                  |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | primary_model         | 'file', 'average' | (none)    | The 1D model of the primary. 'file': primary_model_file.      |
+    |                       |                   |           | 'average': the 3D model, per earth layer, the median over the |
+    |                       |                   |           | side cells (&primary1d average_rule = 'volume': volume mean). |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | primary_model_file    | path              | (none)    | The 1D model (a laterally uniform .rho on the grid, or a      |
+    |                       |                   |           | global1d layered .prm), when primary_model = 'file'.          |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | primary_field         | 'file', 'compute' | (none)    | The primary E-field. 'file': primary_field_file. 'compute':   |
+    |                       |                   |           | computed internally (spherical build only).                   |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | primary_field_file    | path              | (none)    | The primary E-field (.esoln), when primary_field = 'file'.    |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | primary_source_file   | path              | (none)    | A spherical-harmonic source (.prm) for a computed primary,    |
+    |                       |                   |           | used unmodified. Required for non-MT types. Without it, MT    |
+    |                       |                   |           | uses the plane-wave source rotated to the model region.       |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | primary_normalization | 'auto', 'modem',  | 'auto'    | Scale of a computed primary; the data do not depend on it.    |
+    |                       | 'none'            |           | 'modem': E = 1 at the top of the air, the Cartesian code's    |
+    |                       |                   |           | convention, so it depends on the air thickness. 'none': as    |
+    |                       |                   |           | the source defines it. 'auto': 'modem' for the MT plane-wave  |
+    |                       |                   |           | source, 'none' for a source file.                             |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | esoln_output          | 'ALL',            | 'ALL'     | EM solution output granularity (&forward only).               |
+    |                       | 'PER_PERIOD',     |           | 'ALL': Write all esolns output into one file.                 |
+    |                       | 'PER_PERIOD_MODE' |           | 'PER_PERIOD': Write esolns output into a file for each period |
+    |                       |                   |           | 'PER_PERIOD_MODE': Write esolns into a file for each period   |
+    |                       |                   |           | and mode.                                                     |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
 
 io Section
 ~~~~~~~~~~~
