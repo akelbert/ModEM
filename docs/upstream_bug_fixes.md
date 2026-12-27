@@ -31,8 +31,8 @@ To carry a fix over:
 | 8 | With mixed transmitter types, a transmitter reuses the previous one's RHS (`b0`) | `ee55c24a` | pure | present |
 | 9 | With ifx, the `-N` namelist template does not run: long lines wrap | `9c08c336` | pure | present |
 | 10 | MPI `-M` (and MPI `-A J`): J m is linearized about the wrong field, so it is ~0 | `6c5f3fcf` | pure | `develop` only |
-| 11 | MPI, boundary values from a file: the workers unpack yZMax into xZMax | `MPIBC_FIX` | pure | present |
-| 12 | MPI, boundary values from a file: a worker's solve starts from its previous task's solution | `MPIBC_FIX` | pure | present |
+| 11 | MPI, boundary values from a file: the workers unpack yZMax into xZMax | `481aec7f` | pure | present |
+| 12 | MPI, boundary values from a file: a worker's solve starts from its previous task's solution | `481aec7f` | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 

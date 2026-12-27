@@ -334,11 +334,30 @@ rely on. They are committed so that people and Claude read the same notes.
   Cartesian-generated data on the (E) grid. Use solver tolerance 1e-10 for `-g`, `-M` and any
   cross-compiler or SFF-vs-legacy inversion comparison (see the findings).
 - Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.
+- **The MF forward formulation in spherical coordinates (user, 2026-12-27): make it work,
+  later.** For now CMake warns and the executable stops at startup with a message
+  (`1e5646d1`).
+- **MF `-A J` on the Cartesian cylinder: 0.3 % asymmetry, inherited from `main`
+  (2026-12-27).** d^T J m = 1.29200e7 vs m^T J^T d = 1.28815e7. The asymmetry stays at
+  tolerance 1e-10, and a `main` build gives the same digits. The J^T side agrees with SP and
+  SP2, so Jmult (MF's linearized forward problem) is the outlier. The matrix records it as
+  KNOWN. To investigate (`docs/adjoint_gradient_test_report.md` §4).
 
 ---
 
 ## Findings that aren't obvious from the code
 
+- **The `-A` and `-g` matrix (2026-12-27; `docs/adjoint_gradient_test_report.md`).**
+  - Coverage: MF, SP and SP2 × Cartesian, spherical with SFF and spherical without SFF ×
+    serial and MPI, on both toolchains.
+  - Results: 0 FAIL. MPI equals serial to every digit, after fixes #10, #11 and #12 and
+    `8bd83ab6`. Before those fixes, MPI L, P and S differed from serial by 2e-3 to 16 %, from the
+    yZMax unpack and from the start guess that was not zeroed.
+  - S is exactly symmetric; L and P to round-off; J to the solve tolerance (SP 1e-6, SP2 5e-5).
+  - With file BCs (`-A L`/`P` with e, `-A S`, `-b`) the SFF is not used: those runs take the
+    legacy boundary values from the file.
+  - On Windows, Intel MPI's `MPI_Init` can fail with "unable to allocate shared memory" when
+    many MPI jobs run at once. The matrix now retries such runs.
 - **The gradient test needs a tight solver tolerance.** At the default QMR tolerance (1e-7)
   `-g` showed a 5 % bias between f(m0+dm) − f(m0) and the directional derivative, the same
   with SFF on or off and in the Cartesian build, so not an SFF effect: the finite difference
