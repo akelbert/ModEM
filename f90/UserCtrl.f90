@@ -1370,7 +1370,7 @@ Contains
       ! &forward and the &forward_<type> groups. The template sets no
       ! forward-configuration key in &forward (they would apply to every
       ! transmitter type); the spherical build writes &forward_mt with the
-      ! spherical_mt preset, its default for MT data in -F runs, explicitly.
+      ! spherical_mt preset, its default for MT data in the jobs with forward solves, explicitly.
 
       implicit none
 
@@ -1398,8 +1398,8 @@ Contains
 #ifdef BUILD_SPHERICAL
       write(nl_fid, '(a)') '    ! MT transmitters. spherical_mt: SFF with the internally computed primary of the'
       write(nl_fid, '(a)') '    ! depth-averaged model (the MT plane-wave preset source); the run prints every'
-      write(nl_fid, '(a)') '    ! setting it implies. It is also what MT data get in -F runs when no group sets'
-      write(nl_fid, '(a)') '    ! the forward configuration. SFF = .false. instead: legacy quasi-1D BCs.'
+      write(nl_fid, '(a)') '    ! setting it implies. It is also what MT data get (jobs with forward solves) when no'
+      write(nl_fid, '(a)') '    ! group sets the forward configuration. SFF = .false. instead: legacy quasi-1D BCs.'
       write(nl_fid, '(a)') '    preset = "spherical_mt"'
 #else
       write(nl_fid, '(a)') '    ! MT transmitters: legacy quasi-1D BCs unless SFF = .true. with file primaries'

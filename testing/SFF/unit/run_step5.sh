@@ -1,7 +1,7 @@
 #!/bin/bash
 # Step 5 tests: the forward configuration per transmitter type (SFFConfig.f90): the namelist
 # groups &forward (every type) and &forward_mt, &forward_tide, ...; the spherical_mt preset,
-# which MT data get by default in -F runs of the spherical build; the report and the
+# which MT data get by default in the spherical build (-F here; Step 6 tests the other jobs); the report and the
 # resolved namelist (namelist.resolved.nl).
 #   run_step5.sh <buildroot>                  (gnu, WSL)
 #   TC=intel run_step5.sh <buildroot>         (ifx, Git Bash); also compares with the gnu run
@@ -225,7 +225,7 @@ else
 fi
 echo "--- the report"
 chk cyl_U  "MT: 3 transmitter(s) -> secondary field formulation (SFF)"
-chk cyl_U  "why: default for MT data in spherical coordinates in a -F run: the spherical_mt preset"
+chk cyl_U  "why: default for MT data in spherical coordinates in a -F job: the spherical_mt preset"
 chk mix    "TIDE: 1 transmitter(s) -> its own source (no SFF)"
 chk mix    "the SFF of a non-MT type is never assumed"
 chk mix_src "TIDE: 1 transmitter(s) -> secondary field formulation (SFF)"

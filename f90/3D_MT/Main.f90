@@ -229,9 +229,10 @@ Contains
     !--------------------------------------------------------------------------
     ! The forward configuration of each transmitter type in the data (sets
     ! SFF_ON; reported by Mod3DMT on rank 0). The spherical_mt default covers
-    ! -F runs without boundary conditions from a file (Step 6: -J, -I).
+    ! the jobs that run forward solves (-F, -I, -J, -M, -T, -x, -g, -A, -S)
+    ! without boundary conditions from a file.
     if (associated(txDict)) then
-       call sff_resolve(cUserDef, cUserDef%job == SECONDARY_FIELD, cUserDef%job == FORWARD, &
+       call sff_resolve(cUserDef, cUserDef%job, &
                         NESTED_BC .or. BC_FROM_RHS_FILE .or. BC_FROM_E0_FILE, &
                         cUserDef%rFile_Model1D, cUserDef%rFile_EMsoln)
        call sff_check_grid(grid)

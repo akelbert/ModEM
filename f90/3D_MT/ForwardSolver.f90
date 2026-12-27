@@ -35,7 +35,15 @@ logical, save, public   :: BC_FROM_E0_FILE = .false.
 !                      field formulation (drives fwd_mechanism_of)
 !  sigmaPrimary(t)  -- their 1D background model, on the grid
 ! The primary E-fields of all transmitters are in eAllPrimary (by transmitter).
+!  SFF_PRIMARY_LOCKED -- set once the primary 1D models and fields are loaded
+!                      or computed (Mod3DMT, at startup, on every rank). They
+!                      then stay fixed for the whole run, an inversion
+!                      included (the total field does not depend on them, up to
+!                      discretization, and the sensitivities do not use them).
+!                      Loading them a second time is an error (sff_lock_primary),
+!                      and so is an SFF solve before they are loaded.
 logical, save, public   :: SFF_ON(SFF_NGROUPS) = .false.
+logical, save, public   :: SFF_PRIMARY_LOCKED = .false.
 
 !=======================================================================
 !Mar. 13, 2011============================== Use only for MT Calculation
@@ -228,6 +236,13 @@ end subroutine unpack_BC_from_file
    end function fwd_mechanism_of
 
    !**********************************************************************
+   ! Called once the primaries are loaded: from then on they are fixed
+   subroutine sff_lock_primary()
+       if (SFF_PRIMARY_LOCKED) &
+           call errStop('sff_lock_primary: the SFF primaries are fixed for the run; loaded twice')
+       SFF_PRIMARY_LOCKED = .true.
+   end subroutine sff_lock_primary
+
    ! The index of transmitter iTx's type in SFF_GROUP_TYPE (1..SFF_NGROUPS)
    function sff_type_of(iTx) result(t)
        integer, intent(in) :: iTx
@@ -797,6 +812,10 @@ end subroutine unpack_BC_from_file
                 !  stop
                 !end if
                 ! we've read eAllPrimary from EM soln file already
+                if (.not. SFF_PRIMARY_LOCKED) &
+                    call errStop('fwdSetup: an SFF solve before the primary fields are loaded')
+                if (.not. eAllPrimary%solns(iTx)%allocated) &
+                    call errStop('fwdSetup: no primary field for an SFF transmitter')
                 E_P = eAllPrimary%solns(iTx)%pol(iMode)
                 !  set period, complete setup of 3D EM equation system
                 omega = txDict(iTx)%omega

@@ -16,6 +16,26 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-27 (Step 6: sensitivities and inversion with the default SFF)
+- **The `spherical_mt` default now covers every job that runs forward solves:** `-F`, `-I`,
+  `-J`, `-M`, `-T`, `-x`, `-g`, `-A`, `-S` (`DEFAULT_JOBS` in `SFFConfig.f90`), in the
+  spherical build, for MT data, without boundary conditions from a file. `-b` and `-d` read
+  their field from a file, `-C` and `-R` have no data, and `-E` only resolves the primary
+  named on the command line; for those the report says that the default does not apply.
+  `sff_resolve` takes the job letter instead of two logicals.
+- **No change was needed in the sensitivity code.** Reviewed: `sensSolve` builds its RHS with
+  `comb` and a zero boundary condition and never uses the SFF `b0`; `fwdSolve` stores the
+  total field (secondary + primary), so the data functionals and `Pmult`/`PmultT` see the
+  total field; `condAnomaly` is rebuilt from the current σ at each forward solve. The SFF RHS
+  term enters only the forward solve.
+- **The primary is fixed for the run** (the plan's assert): `SFF_PRIMARY_LOCKED`, set by
+  `sff_lock_primary` in `Mod3DMT` after the primaries are computed or read, on every rank.
+  Loading them twice is an error, and so is an SFF solve before they are loaded or without a
+  primary for its transmitter. In an inversion σ₁ᴅ is the average of the prior (or the
+  `primary_model` file), computed once; the total field does not depend on it.
+- **The Step 6 tests use reduced data** (2 periods × 11 sites of the cylinder template), so
+  that a 5-iteration NLCG takes about 6 minutes per run on one core.
+
 ### 2026-12-26 (after Step 5: primary_normalization = 'surface')
 - **`primary_normalization = 'surface'`** (user decision; not the default): each mode of each
   transmitter is divided by its dominant horizontal E at the surface of the centre cell
@@ -278,14 +298,29 @@ rely on. They are committed so that people and Claude read the same notes.
   the step **and** the user has approved it.
 
 ### Still open
-- A `primary_normalization` that puts E = 1 (or H = 1) at the surface of the 1D primary at the
-  region centre, independent of the air layers (proposed after Step 5, not decided).
 - Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.
 
 ---
 
 ## Findings that aren't obvious from the code
 
+- **The gradient test needs a tight solver tolerance.** At the default QMR tolerance (1e-7)
+  `-g` showed a 5 % bias between f(m0+dm) − f(m0) and the directional derivative, the same
+  with SFF on or off and in the Cartesian build, so not an SFF effect: the finite difference
+  of the penalty takes the difference of two solves, each with a relative error of about the
+  tolerance. At 1e-10 the bias is 3e-4 for dm = 0.01 and 4e-5 for dm = 0.001 (Step 6, T6.2).
+  The same holds for `-M` against a forward difference of `-F` runs.
+- **NLCG paths at the default tolerance differ between compilers by a few %, and that is
+  the solver, not SFF.** At 1e-7 the initial gradient norms of gnu and ifx differ by 4.7e-4
+  (SFF) and 1.5e-4 (legacy), against the converged value (1e-10) by about 1e-3 for both. The
+  first quadratic line search starts from a trial step of 1 model unit, where the curvature
+  term is only 1.5 % of the change in the penalty, so the fitted step differs by 2.6 % (SFF)
+  and 0.6 % (legacy), and the paths separate; after 5 iterations the rms agree within 0.3 %.
+  At 1e-10 the two compilers give the same gradient norm to 6 digits and the same
+  first-iteration rms within 1e-5, and SFF and legacy agree within 1e-4 (45.914 vs 45.910).
+  So the 1.5 % SFF vs legacy difference after one iteration at 1e-7 (46.32 vs 47.00) is
+  also the solver tolerance. The ifx-vs-gnu inversion gate is therefore one iteration at
+  1e-10.
 - **ModEM's LOG10 conversions are single precision.** `setType_modelParam` (`ModelSpace.f90`)
   converts between LOG10 and LOGE/LINEAR with `log(10.)`, a default-real constant (relative
   error 1.4e-8). A LOG10 model is therefore off by about 1.4e-8·|log10 ρ| in its log

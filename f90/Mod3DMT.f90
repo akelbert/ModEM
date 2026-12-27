@@ -217,6 +217,8 @@ program Mod3DMT
                 call create_solnVector(grid, iTx, eAllPrimary%solns(iTx), nPol=txDict(iTx)%nPol)
         end do
     end if
+    ! from here on the primaries are fixed for the run (an inversion included)
+    call sff_lock_primary()
 
 #ifdef MPI
       ! for debug

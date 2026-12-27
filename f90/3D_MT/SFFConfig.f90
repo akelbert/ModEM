@@ -26,9 +26,10 @@
 !    primary_source_file (use b). With SFF = .false. the other keys are
 !    ignored (with a warning).
 !  * The default, when no group sets anything: MT transmitters get the
-!    spherical_mt preset in the spherical build, for -F runs without boundary
-!    conditions from a file; otherwise the legacy boundary conditions, and the
-!    report says why. CSEM, TIDE and GLOBAL keep their own source. Type SFF
+!    spherical_mt preset in the spherical build, in the jobs that run forward
+!    solves (DEFAULT_JOBS: -F, -I, -J, -M, -T, -x, -g, -A, -S) without
+!    boundary conditions from a file; otherwise the legacy boundary
+!    conditions, and the report says why. CSEM, TIDE and GLOBAL keep their own source. Type SFF
 !    (raw-field "+ SFF" blocks) needs a primary: an error.
 !  * -E: every type takes the command-line primary (file model, file field);
 !    the namelist must not set the forward configuration.
@@ -73,6 +74,9 @@ module SFFConfig
 
   ! the spherical_mt preset values (preset, primary_model, primary_model_file,
   ! primary_field, primary_field_file, primary_source_file, primary_normalization)
+  ! the jobs that run forward solves, where MT data get the spherical_mt default
+  ! (-b and -d read their field from a file; -C and -R have no data)
+  character(len=*), parameter  :: DEFAULT_JOBS = 'FIJMTxgAS'
   character(len=16), parameter :: PRESET_VALUE(SFF_NKEYS) = &
        [character(len=16) :: 'spherical_mt', 'average', 'none', 'compute', 'none', 'none', 'auto']
 
@@ -85,17 +89,20 @@ contains
 
   ! ***************************************************************************
   ! * resolve every transmitter type in the data (txDict); sets SFF_ON
-  ! *  job_E         : the -E job (primary on the command line: model1d, emsoln)
-  ! *  default_job   : the job is one the spherical_mt default covers (-F)
+  ! *  job           : the job letter (-E: the primary is on the command line,
+  ! *                  model1d and emsoln; DEFAULT_JOBS: the spherical_mt default)
   ! *  bc_from_file  : boundary conditions come from a file (nested, RHS, E0)
-  subroutine sff_resolve(ctrl, job_E, default_job, bc_from_file, model1d, emsoln)
+  subroutine sff_resolve(ctrl, job, bc_from_file, model1d, emsoln)
 
     type(userdef_control), intent(in) :: ctrl
-    logical, intent(in)               :: job_E, default_job, bc_from_file
+    character(*), intent(in)          :: job
+    logical, intent(in)               :: bc_from_file
     character(*), intent(in)          :: model1d, emsoln
     integer                           :: t, g, iTx
-    logical                           :: set(0:SFF_NGROUPS), only_mt
+    logical                           :: set(0:SFF_NGROUPS), only_mt, job_E
     character(len=400)                :: msg
+
+    job_E = (trim(job) == 'E')
 
     if (.not. associated(txDict)) call errStop('SFFConfig: no transmitters (read the data file first)')
     sffCfg(:) = sff_type_cfg_t()
@@ -135,7 +142,7 @@ contains
        else if (set(0)) then
           call from_group(ctrl, t, 0, only_mt)
        else
-          call from_default(t, default_job, bc_from_file)
+          call from_default(t, job, bc_from_file)
        end if
        if (sffCfg(t)%on) call check_on(t)
        SFF_ON(t) = sffCfg(t)%on
@@ -161,18 +168,21 @@ contains
 
   ! ***************************************************************************
   ! * the default: no group sets the forward configuration
-  subroutine from_default(t, default_job, bc_from_file)
+  subroutine from_default(t, job, bc_from_file)
     integer, intent(in) :: t
-    logical, intent(in) :: default_job, bc_from_file
+    character(*), intent(in) :: job
+    logical, intent(in) :: bc_from_file
     type(sff_type_cfg_t), pointer :: c
+    logical :: default_job
     c => sffCfg(t)
+    default_job = (len_trim(job) == 1 .and. index(DEFAULT_JOBS, trim(job)) > 0)
     c%group = -1
     select case (trim(SFF_GROUP_TYPE(t)))
     case ('MT')
        if (primary1D_available() .and. default_job .and. .not. bc_from_file) then
-          call apply_preset(t, 'default: MT data, spherical coordinates (this build), -F run')
-          c%why = 'default for MT data in spherical coordinates in a -F run: the spherical_mt preset '// &
-                  '(no namelist group sets the forward configuration)'
+          call apply_preset(t, 'default: MT data, spherical coordinates (this build), -'//trim(job)//' job')
+          c%why = 'default for MT data in spherical coordinates in a -'//trim(job)//' job: the spherical_mt '// &
+                  'preset (no namelist group sets the forward configuration)'
        else
           c%on = .false.
           c%mechanism = 'legacy quasi-1D boundary conditions (no SFF)'
@@ -182,8 +192,8 @@ contains
              c%why = 'boundary conditions from a file (nested or RHS); the spherical_mt default does '// &
                      'not apply'
           else
-             c%why = 'the spherical_mt default covers -F runs so far; preset = ''spherical_mt'' in '// &
-                     '&forward_mt applies it to this job'
+             c%why = 'the -'//trim(job)//' job runs no forward solves of its own; the spherical_mt '// &
+                     'default does not apply'
           end if
        end if
     case ('SFF')

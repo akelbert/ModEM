@@ -100,9 +100,12 @@ set in ``&forward`` or in the type groups, but not in both in one file.
 
 Nothing is assumed from a missing group:
 
-* MT transmitters in a ``-F`` run of the spherical build, without nested, RHS
-  or E0 boundary files, get ``preset = 'spherical_mt'``. Otherwise MT
-  transmitters keep the quasi-1D boundary conditions.
+* MT transmitters get ``preset = 'spherical_mt'`` in the spherical build, in
+  the jobs that run forward solves (``-F``, ``-I``, ``-J``, ``-M``, ``-T``,
+  ``-x``, ``-g``, ``-A``, ``-S``), without nested, RHS or E0 boundary files.
+  Otherwise MT transmitters keep the quasi-1D boundary conditions. In an
+  inversion the primary is computed once, from the prior model, and stays
+  fixed.
 * CSEM, TIDE and GLOBAL transmitters keep their own source.
 * SFF transmitters need a group.
 * An ``-E`` run takes its primary from the command line, and the keys below

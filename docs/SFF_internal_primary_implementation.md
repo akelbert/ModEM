@@ -489,23 +489,37 @@ at the sides per period, and the options. Added tests:
 
 ## 8. Step 6: sensitivities and inversion with the default SFF
 
-**Implement:** review the SFF branches in `initSolverWithOutE0` and `initMSolverWithOutE0`, and
-the adjoint and sensitivity RHS setup (`ForwardSolver.f90` around lines 400–660, `SolverSens.f90`).
-The SFF `b0` must never enter adjoint or sensitivity solves. σ₁ᴅ and `eAllPrimary` are fixed for the
-whole inversion, with an assert.
+**Implemented (2026-12-27):**
+- The `spherical_mt` default covers every job with forward solves (`-F -I -J -M -T -x -g -A
+  -S`, `DEFAULT_JOBS` in `SFFConfig.f90`); `sff_resolve` takes the job letter.
+- The review of `initSolverWithOutE0`, `initMSolverWithOutE0`, `sensSolve` and the
+  `Pmult`/`PmultT` path found nothing to change: the sensitivity RHS is built with `comb` and a
+  zero boundary condition, never the SFF `b0`; `fwdSolve` stores the total field;
+  `condAnomaly` follows the current σ.
+- The assert: `SFF_PRIMARY_LOCKED` (`ForwardSolver.f90`), set once by `sff_lock_primary` in
+  `Mod3DMT`; a second load, or an SFF solve before the load, stops the run.
 
-**Tests:**
-- T6.1 `-A` (adjoint test) and `-S` (sensitivity test), SFF on and off, Cylinder+Spherical reduced.
-- T6.2 `-g` (gradient test): ratio within 1 ± 1e-3 over several step sizes.
-- T6.3 `-J`, SFF on vs off (Halfspace), within the T5.1 forward difference.
-  `<Jm, d> = <m, Jᵀd>` within 1e-10 via `-M` and `-T`.
-- T6.4 Spherical vs Cartesian `-J` patterns (Halfspace, (E)): relative L2 reported, not gated.
-- T6.5 Short `-I` (5 NLCG iterations):
-  - On synthetic SFF Cylinder data plus 2% noise, starting from a halfspace: the misfit decreases
-    monotonically, σ₁ᴅ is logged once and stays fixed, and the result is close to a
-    `SFF=.false.` inversion.
-  - Also invert Cartesian-generated data mapped onto the (E) grid.
-- T6.6 Regression, and gfortran vs ifx.
+**Tests** (`testing/SFF/unit/run_step6.sh`; the cylinder grid, 2 periods × 11 sites; each
+test with the default SFF and with `&forward_mt SFF = .false.`):
+- T6.1 `-A J` (adjoint test, ⟨d, Jm⟩ vs ⟨m, Jᵀd⟩) and `-S` (|Jm| from `calcJ` vs `Jmult`),
+  around the cylinder, dm = a 0.1 Gaussian blob in ln ρ: within 1e-4 (`-A J`) and 1e-3
+  (`-S`). This replaces the planned `-M`/`-T` pair at 1e-10, which no pair of separate solves
+  at a 1e-7 tolerance reaches.
+- T6.2 `-g` from the halfspace, two step sizes (dm amplitude 0.01 and 0.001), solver
+  tolerance 1e-10: ratio within 1 ± 1e-3. At the default tolerance (1e-7) the ratio is off by
+  5 %, with SFF on or off and in the Cartesian build (notes, findings).
+- T6.3 `-M` (J dm) against F(m0 + dm) − F(m0) from two `-F` runs, from the halfspace,
+  tolerance 1e-10: the off-diagonals within 1 % of max |dF|. SFF on vs off is reported.
+- T6.4 (spherical vs Cartesian `-J` patterns): not run.
+- T6.5 `-I` NLCG, 5 iterations, synthetic data from the SFF cylinder, 2 % error and 2 % Gaussian
+  noise (seeded), from the halfspace: the penalty never increases at a fixed λ, the rms falls,
+  the primary is computed once, and the report names the `-I` job. SFF vs `SFF = .false.` is
+  informational. Cartesian-generated
+  data on the (E) grid: not run.
+- T6.6 gnu MPI np = 4 vs serial (NLCG rms sequence, 1e-6); ifx vs gnu: one NLCG iteration at
+  solver tolerance 1e-10 (rms 1e-4) and J dm (1e-4), the 5 iterations at 1e-7 informational
+  (notes, findings: the first line search amplifies the solver error);
+  the Step 3–5 suites and the MPI forward checks on both toolchains.
 
 ---
 
@@ -554,4 +568,5 @@ the user's approval.
 | 4 (depth-averaged σ₁ᴅ) | 2026-12-26 | `2dfd329c` | gnu, intel | `run_step4.sh` (gnu, `TC=intel`): all gates pass on both. T4.1: `'average'` of the layered and halfspace models gives the file route's primary exactly (rel 0), and dE = 0. T4.2: cylinder per-layer averages vs the Python reference (true shell volumes): (U) 1.2e-14, (E) 1.3e-14, LINEAR copy 1.2e-14 (ifx: 9.6e-15, 8.9e-15, 9.6e-15); LOG10 copy 2.2e-8 with ModEM's single-precision `log(10.)`; after the `log(10.0d0)` fix (separate commit) 1.2e-14 (ifx 9.6e-15), gated like the others. T4.3: `'average'` vs `'file'` with the same profile, `.dat` identical (layered, halfspace). T4.4: ifx vs gnu primaries ≤ 1.0e-14; Step 3 suites still pass on both; B1, B2 and nest cases identical to Step 2 on both (date stamps masked); gnu MPI np=4 `'average'` cylinder byte-identical to serial (primary, `.dat`, `Primary1D.model.prm`). `'average'` with `primary_field = 'file'` stops with a message | Fixed on the way: an `.and.` that ifx did not short-circuit (`is_global_prm('')`). B3 not rerun: Step 4 touches only the internal-primary branch. Informational for Step 5: cylinder (U) with the averaged primary vs Cartesian, ZXY 6.6 % max, 0.42 % median (halfspace primary: 4.6 %, 0.27 %); the edge sites move by up to 6.5 % (notes) |
 | 4 amendment (boundary rule, report) | 2026-12-26 | (this commit) | gnu, intel | `run_step4.sh` (gnu, `TC=intel`): all gates pass on both. Default `average_rule = 'boundary'` (side median); `'volume'` kept. T4.1 with both rules. T4.2: volume rule vs the Python reference 9.8e-15 (cylinder; LOG10, LINEAR copies the same), perturbed cylinder 1.0e-14; boundary rule 0 (cylinder, (E)) and 2.2e-16 (perturbed, every side cell distinct). T4.5: boundary rule on the cylinder = halfspace primary, primary and `out.esoln` rel 0. T4.6: the report in all 13 runs; expected side error 68.4 % (boundary) and 70.4 % (volume), below 1 % for the uniform models. T4.7: report vs measured side field, 24/24 within [0.4, 1.3] (or < 5 % where < 1 % is expected). T4.4: ifx vs gnu primaries ≤ 1.0e-14. Step 3 suites pass on both; B1, B2 and nest cases identical to Step 2 on both; gnu MPI np=4 identical to serial for both rules. An unknown `average_rule` stops with a message | Cylinder vs Cartesian, ZXY: boundary rule 4.6 % max, 0.27 % median; volume rule 6.6 %, 0.42 %. The volume mean's last digit moved (1.5e-15; summation order), data ≤ 8e-6 at 1000 s (notes) |
 | 5 (per-type configuration, `spherical_mt` default) | 2026-12-26 | `3d922a0c` | gnu, intel | `run_step5.sh` (gnu, `TC=intel`): all gates pass on both. T5.1: halfspace default vs analytic, (U), (E), (EK) and the preset in `&forward_mt` or `&forward`: 0.110 %, 0.045° (identical data for the preset ways). T5.2: (EK) cylinder vs Cartesian 1.9 % / 0.76° at all sites (1000 s, edge sites), 1.9 % at the near-1D sites. T5.3: halfspace geometry factor 1.1510 (spread 7.8e-4); per-cell transfer at the east corners within 0.9 % / 0.54°, the same sign; `'none'`/`'modem'` = iωμ₀G to 1.7e-12. T5.4: (E) = (U), rel 0. T5.5: mixed MT + TIDE, each type equals its single-type run (rel 0); TIDE on SFF (use b) next to the MT default; 10 refusals with their messages; report checks; `namelist.resolved.nl` reruns give identical data; the `-N` templates (spherical, Cartesian) run as written. T5.6: `SFF = .false.` and Cartesian runs equal B1/B2. ifx vs gnu, off-diagonal ≤ 7.5e-6. Step 3 and Step 4 suites pass on both. B1, B2 and nest cases (`&forward SFF = .false.`) byte-identical to Step 2 (gnu). gnu MPI np=4: the default cylinder and mixed MT + TIDE (use b) byte-identical to serial, resolved namelist included | Fixed on the way: ifx wraps the `-N` template (fix 9, `9c08c336`); an undefined index in a `Primary1D` message (Step 3 code, `44b816a5`); TIDE transmitters reused the previous transmitter's RHS (fix 8, `ee55c24a`). The ifx-vs-gnu data gate is the solver tolerance (1e-4), as in Steps 1–2. Informational: (EK) legacy BCs 0.86 %; (U) default 4.6 %, legacy 4.7 %. B3 not rerun: `-E` only resolves the command-line primary, checked by a T5.5 refusal and the report |
-| 5 follow-ups (rename, `'surface'`) | 2026-12-27 | `3257b294`, (this commit) | gnu, intel | Rename `external_source_file` → `primary_source_file` (`3257b294`, validated alone in a worktree: Step 5 and Step 3 suites pass, gnu). `primary_normalization = 'surface'` (not the default): on the halfspace, the dominant surface E at the centre cell = 1 within 1.4e-16 for 1000 km and 500 km of air, the field in the earth the same for both (1.6e-13), while `'modem'` doubles when the air is halved (ratio 2.000); data equal `'modem'` (halfspace rel 0; cylinder 6.4e-6, the solver tolerance). Step 5 and Step 3 suites pass on both; Step 4 on both | The 1.151 factor explained (README, `Primary1D.f90`): the analytic shell value is 1.1487–1.1474 (4–1000 s) with C = rψ/(rψ)′; the spherical primary matches it to 4 digits, and the Cartesian surface field is 0.3 % below its analytic C/(C + d_air) |
+| 5 follow-ups (rename, `'surface'`) | 2026-12-27 | `3257b294`, `c398cd5e` | gnu, intel | Rename `external_source_file` → `primary_source_file` (`3257b294`, validated alone in a worktree: Step 5 and Step 3 suites pass, gnu). `primary_normalization = 'surface'` (not the default): on the halfspace, the dominant surface E at the centre cell = 1 within 1.4e-16 for 1000 km and 500 km of air, the field in the earth the same for both (1.6e-13), while `'modem'` doubles when the air is halved (ratio 2.000); data equal `'modem'` (halfspace rel 0; cylinder 6.4e-6, the solver tolerance). Step 5 and Step 3 suites pass on both; Step 4 on both | The 1.151 factor explained (README, `Primary1D.f90`): the analytic shell value is 1.1487–1.1474 (4–1000 s) with C = rψ/(rψ)′; the spherical primary matches it to 4 digits, and the Cartesian surface field is 0.3 % below its analytic C/(C + d_air) |
+| 6 (sensitivities and inversion, the default SFF) | 2026-12-27 | (this commit) | gnu, intel | `run_step6.sh` (gnu, `TC=intel`): all gates pass on both. T6.1 `-A J`: SFF 2.0e-5, off 3.8e-5; `-S`: SFF 1.1e-4, off 7.4e-5. T6.2 `-g` at 1e-10, ratio − 1: SFF −2.7e-4 (dm 0.01), −4.0e-5 (0.001); off −1.6e-4, 5.5e-5 (gnu) / 1.2e-4 (ifx). T6.3 J dm vs F(m0 + dm) − F(m0): off-diagonals 1.8e-3 of max \|dF\|, SFF and off. T6.5 NLCG 5 iterations: rms 92.67 → 5.656 (SFF) and 92.37 → 5.675 (off), the penalty monotone, the primary computed once, the report names each job. T6.6 MPI np=4 = serial (rel 0); ifx vs gnu: one iteration at 1e-10 6.4e-5 (SFF), 2.3e-5 (off), J dm ≤ 1.4e-7. Step 3, 4, 5 suites pass on both; gnu MPI forward byte-identical to serial | No change to the sensitivity code was needed (reviewed). Found: at the default tolerance 1e-7 `-g` is biased by 5 % (SFF or not, Cartesian too), and the NLCG paths of gnu and ifx separate by up to 4.7 % after the first line search (the gradients differ by 5e-4, the line search amplifies it); at 1e-10 both go away. Not run: T6.4 (spherical vs Cartesian J patterns) and the T6.5 inversion of Cartesian-generated data |
