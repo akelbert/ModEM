@@ -30,6 +30,7 @@ To carry a fix over:
 | 7 | The `&io` reader reports "section '&forward' was read" | `5e96df46` | pure | `develop` only |
 | 8 | With mixed transmitter types, a transmitter reuses the previous one's RHS (`b0`) | `ee55c24a` | pure | present |
 | 9 | With ifx, the `-N` namelist template does not run: long lines wrap | `9c08c336` | pure | present |
+| 10 | MPI `-M` (and MPI `-A J`): J m is linearized about the wrong field, so it is ~0 | `JMULT_FIX` | pure | `develop` only |
 
 ### 1. The grid as read from a model file has no origin
 
@@ -147,11 +148,31 @@ To carry a fix over:
   data identical to the runs without a namelist (spherical) and to the B1 baseline
   (Cartesian); the gfortran templates do too.
 
+### 10. MPI `Jmult` is linearized about the wrong field
+
+- **File:** `f90/MPI/Main_MPI.f90` (`Master_job_Jmult`).
+- **Bug:** after the workers return the perturbation fields `eAll_out` (S⁻¹ P m), the master
+  calls `Lmult(eAll_out%solns(iper), m, eAll_out%solns(iper), d1)` and
+  `Qmult(eAll_out%solns(iper), m, mHat, d2)`. The first argument of both is the background
+  field e0 (the serial `Jmult_TX`: `Lmult(e0, sigma0, e, d1)`, `Qmult(e0, ...)`); here it is
+  the perturbation field, so the impedances are linearized about a field of size ~|δe|, and
+  J m comes out ~1e-14 instead of ~1e-4 (relative difference 1 at every datum).
+- **History:** `main` has `eAll%solns(iper)`, the right field when the caller passes `eAll`
+  (an optional argument, absent in `-M`). `develop`'s `34e7fdbf` ("Fix -M by correctly
+  initalizing eAll_temp") made the background `eAll_temp` (from `eAll` or a forward solve)
+  but then passed `eAll_out` in its place.
+- **Who is affected:** `-M` under MPI on `develop`, and anything that calls
+  `Master_job_Jmult`: MPI `-A J`, `-S` (its Jmult half) and the DCG inversion (NLCG and LBFGS
+  use only Jᵀd). Serial runs are not affected.
+- **Fix:** `eAll_temp%solns(iper)` in both calls.
+- **Checks:** MPI `-M` now equals serial (Step 7, `run_step7.sh`, np = 2, 3, 5); MPI `-A J`
+  equals serial (`run_adjoint_matrix.sh`).
+
 ## ModEM-global1d (`upstream/global1d`) and ModEM-global
 
 | # | Bug | Where | Upstream |
 |---|---|---|---|
-| 5 | `deall_modelParam` frees an undefined pointer | `48a42112` (ModEM's `f90/GLOBAL` copy); ModEM-global1d working tree, uncommitted | present |
+| 5 | `deall_modelParam` frees an undefined pointer | `48a42112` (ModEM's `f90/GLOBAL` copy); ModEM-global1d `ba049732` | present |
 
 ### 5. `deall_modelParam` frees an undefined pointer
 
@@ -169,8 +190,8 @@ To carry a fix over:
   `grid` `=> null()`).
 - **Status:** in ModEM as part of the mixed commit `48a42112` (take
   `f90/GLOBAL/modelParam/modeldef.f90` only, then copy the edit to global1d's
-  `EARTH/modelParam/modeldef.f90`). In ModEM-global1d the same edit is in the working tree,
-  not committed.
+  `EARTH/modelParam/modeldef.f90`). In ModEM-global1d: `ba049732` on `global1d` (pushed
+  2026-12-27).
 - **Checks:** with the patched global1d, FWD1D's parity tests (ModEM Step 2 suite, 102/102)
   pass; ModEM's Primary1D no longer crashes (Step 3 and 4 suites, gfortran and ifx).
 
