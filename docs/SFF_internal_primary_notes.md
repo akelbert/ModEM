@@ -16,6 +16,26 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-26 (after Step 5: primary_normalization = 'surface')
+- **`primary_normalization = 'surface'`** (user decision; not the default): each mode of each
+  transmitter is divided by its dominant horizontal E at the surface of the centre cell
+  (`((nx+1)/2, (ny+1)/2)`, the mean of the cell's two surface edges), which is then 1 for any
+  air layers. The default stays `'auto'` ('modem' for the MT preset). Data do not depend on
+  it.
+- **Why the spherical surface field is not the Cartesian one, and the 1.151 factor:** written
+  out in `testing/SFF/README.md` and in the `Primary1D.f90` comment "The scale of the
+  primary". In short:
+  - Cartesian E = 1 at the top gives E_s = C/(C + d_air) at the surface;
+  - in the spherical shell the l = 1 field is ψ = αr + β/r², with α from the source part
+    and β from the induced part of the magnetic potential;
+  - the Earth fixes their ratio through C = rψ/(rψ)′ at r = R. Note the r: C = ψ/ψ′ is
+    wrong by C/R, 1 % in the ratio at 1000 s;
+  - the analytic ratio is 1.1487 (4 s) to 1.1474 (1000 s). The spherical primary matches it
+    to 4 digits, and the Cartesian surface field is 0.3 % below its analytic value, hence
+    the measured 1.1510.
+- **'modem' depends on the air thickness by construction** (G ∝ d_air): the field below the
+  air scales with 1/d_air. 'none' and 'surface' do not depend on it.
+
 ### 2026-12-26 (after Step 5: the source key's name, the B3 baselines)
 - **`external_source_file` is now `primary_source_file`** (user decision), the name of the
   other primary keys. A straight rename: `upstream/develop` declares the old key but does not

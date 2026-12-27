@@ -4,6 +4,7 @@
 
 usage: surface_e.py cart <sph.esoln> <cart.esoln> <hs_sph.esoln> <hs_cart.esoln> [rtol] [ptol_deg]
        surface_e.py norm <none.esoln> <modem.esoln> [tol]
+       surface_e.py surface <surf.esoln> <surf_air2.esoln> <modem.esoln> <modem_air2.esoln> [tol]
 
 cart: all four files on the same cell layout (the (EK) spherical twins of the Cartesian
       models). The two runs scale their sources differently (Cartesian: E = 1 at the top of
@@ -20,6 +21,14 @@ norm: the primary scale of 'modem' is 1/(i omega mu0 G), G = (3/2) sqrt(3/(4 pi)
       (d_air: the air column of the grid, from the file's dz). The SFF is linear in the
       primary, so E('none') / E('modem') must be i omega mu0 G on every edge; pass if the
       largest relative deviation is <= tol (default 1e-8).
+surface: primary_normalization = 'surface' on a halfspace, with two air thicknesses (the
+      second file of each pair: another air top, the same earth layers). The total field of
+      the halfspace is the primary. Gates: (1) in every period and mode, the dominant
+      horizontal E at the surface of the centre cell (the mean of its two surface edges,
+      as Primary1D defines it) is 1 within tol (default 1e-9), for both air thicknesses;
+      (2) the field in the earth is the same for both air thicknesses (rel <= 100 tol).
+      Printed, not gated: the 'modem' surface field at the centre for both air
+      thicknesses, which scales with 1/d_air (the Cartesian convention: E = 1 at the top).
 """
 import math
 import sys
@@ -126,5 +135,51 @@ def norm(a):
     return 0 if ok else 1
 
 
+def centre(nx, ny, nza, ex, ey):
+    """The dominant horizontal E at the surface of the centre cell, as Primary1D computes it
+    for primary_normalization = 'surface' (Fortran cell ((nx+1)/2, (ny+1)/2), level nzAir+1)."""
+    i, j, k = (nx + 1) // 2 - 1, (ny + 1) // 2 - 1, nza
+    ex_c = 0.5 * (ex[i, j, k] + ex[i, j + 1, k])
+    ey_c = 0.5 * (ey[i, j, k] + ey[i + 1, j, k])
+    return ex_c if abs(ex_c) >= abs(ey_c) else ey_c
+
+
+def surface(a):
+    fs, fs2, fm, fm2 = a[:4]
+    tol = float(a[4]) if len(a) > 4 else 1e-9
+    bad = 0
+    runs = {}
+    for f in (fs, fs2, fm, fm2):
+        nx, ny, nza, dz, blocks = read(f)
+        runs[f] = (nx, ny, nza, float(np.sum(dz[:nza])), blocks)
+    for f in (fs, fs2):
+        nx, ny, nza, d_air, blocks = runs[f]
+        dev = max(abs(centre(nx, ny, nza, ex, ey) - 1) for (_, _, ex, ey, _) in blocks)
+        ok = dev <= tol
+        bad += not ok
+        print("%s  'surface', air top %.1f km: E at the surface of the centre cell = 1, every "
+              "period and mode: max |E - 1| %.2e" % ('PASS' if ok else 'FAIL', d_air / 1e3, dev))
+    # the earth part (levels nzAir+1 .. ): the same for both air thicknesses
+    (nx, ny, nza, d1, b1), (nx2, ny2, nza2, d2, b2) = runs[fs], runs[fs2]
+    if (nx, ny, nza, len(b1)) != (nx2, ny2, nza2, len(b2)):
+        print("FAIL  'surface': the two runs differ in grid or blocks"); return 1
+    worst = 0.0
+    for (_, _, ex1, ey1, _), (_, _, ex2, ey2, _) in zip(b1, b2):
+        for u, v in ((ex1[:, :, nza:], ex2[:, :, nza:]), (ey1[:, :, nza:], ey2[:, :, nza:])):
+            worst = max(worst, np.max(np.abs(u - v)) / np.max(np.abs(v)))
+    ok = worst <= 100 * tol
+    bad += not ok
+    print("%s  'surface': the field in the earth, air top %.1f km vs %.1f km: rel %.2e"
+          % ('PASS' if ok else 'FAIL', d1 / 1e3, d2 / 1e3, worst))
+    # informational: 'modem' depends on the air thickness by construction
+    (nx, ny, nza, dm1, bm1), (_, _, _, dm2, bm2) = runs[fm], runs[fm2]
+    for (om, name, ex1, ey1, _), (_, _, ex2, ey2, _) in zip(bm1, bm2):
+        e1, e2 = centre(nx, ny, nza, ex1, ey1), centre(nx, ny, nza, ex2, ey2)
+        print("      'modem' %8.2f s mode %-2s: |E| at the surface of the centre cell %.4e (air %.0f km), "
+              "%.4e (air %.0f km): ratio %.3f (d_air ratio %.3f)"
+              % (2 * math.pi / om, name, abs(e1), dm1 / 1e3, abs(e2), dm2 / 1e3, abs(e2 / e1), dm1 / dm2))
+    return 1 if bad else 0
+
+
 if __name__ == '__main__':
-    sys.exit({'cart': cart, 'norm': norm}[sys.argv[1]](sys.argv[2:]))
+    sys.exit({'cart': cart, 'norm': norm, 'surface': surface}[sys.argv[1]](sys.argv[2:]))

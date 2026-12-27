@@ -15,7 +15,8 @@
 !   FWD1D                 Primary1D (namelist key)
 !   SOLVER                primary_solver           'S1' | 'S2'
 !   OUTPUT_CONVENTION     source_convention        a preset name, 'NATIVE' or 'auto'
-!   (modem_normalize)     primary_normalization    'auto' | 'modem' | 'none'
+!   (modem_normalize)     primary_normalization    'auto' | 'modem' | 'none' | 'surface'
+!                                                  (see 'The scale of the primary' below)
 !   OUTPUT_FORMAT         primary_output           'off' | 'modem' | 'global'
 !   ESOLN_OUTPUT          esoln_output (&forward)  'ALL' | 'PER_PERIOD' | 'PER_PERIOD_MODE'
 !   OUTPUT_SURFACE        primary_surface_output
@@ -273,6 +274,74 @@ contains
 
 #ifdef BUILD_SPHERICAL
   ! ***************************************************************************
+  ! * The scale of the primary (primary_normalization), and why the spherical
+  ! * surface field is not the Cartesian one. See also testing/SFF/README.md.
+  ! *
+  ! * The scale cancels in the transfer functions (Z, tipper): the SFF solves
+  ! * for the secondary field of each source mode, and the data are ratios of
+  ! * fields of the same modes. It shows only in the fields themselves.
+  ! *
+  ! *  'none'    the field of the source as its convention defines it (use b:
+  ! *            the coefficients of the file, unmodified).
+  ! *  'modem'   that field times 1/(i omega mu0 G), G = (3/2) sqrt(3/(4 pi))
+  ! *            d_air, d_air = the air thickness (top of the grid minus the
+  ! *            Earth radius). It copies the Cartesian code's convention, E = 1
+  ! *            at the TOP OF THE AIR, so it depends on the air thickness by
+  ! *            construction: G is the l = 1 field per unit source at the
+  ! *            surface in the deep-induction limit, times d_air. (It gives
+  ! *            E = 1 at the top only approximately: G is exact for l = 1 at
+  ! *            the equator in that limit, and the air profile is not linear.)
+  ! *  'surface' each mode of each transmitter divided by one complex number:
+  ! *            its dominant horizontal E at the surface, at the centre cell of
+  ! *            the region. That component is then 1 there, whatever the air
+  ! *            layers. (The 1D field of a given source does not depend on
+  ! *            where the grid's air ends; under 'none' it is the same for any
+  ! *            d_air, and only 'modem' brings d_air in, through G.)
+  ! *  'auto'    'modem' for the MT preset (use a), 'none' for a source file.
+  ! *
+  ! * Why the spherical surface field differs from the Cartesian one, by
+  ! * design, under any of them:
+  ! *  - Cartesian ModEM sets E = 1 at the top of the air. In the flat air
+  ! *    (sigma = 0, quasi-static, no lateral variation) d2E/dz2 = 0, so E is
+  ! *    linear in the height h: E(h) = E_s (1 + h/C), with C the Earth's
+  ! *    C-response. Its surface field is E_s = C/(C + d_air): it depends on
+  ! *    the air thickness and the period. 'surface' puts E_s = 1 instead.
+  ! *  - In the spherical air shell, the field of a degree-l source is not
+  ! *    linear in r. In the insulating air H = -grad V, with the magnetic
+  ! *    potential V = R [ a (r/R)^l + b (R/r)^(l+1) ] Y_lm: a is the external
+  ! *    (source) part and b the internal (induced) part. The E of the mode is
+  ! *    toroidal, E = psi(r) rhat x grad_1 Y_lm (grad_1: the gradient on the
+  ! *    unit sphere), and its curl has the radial component
+  ! *    -l(l+1) psi Y_lm / r. Faraday's law (e^{-i omega t}), curl E =
+  ! *    i omega mu0 H with H_r = -dV/dr, then gives
+  ! *        psi(r) = alpha r^l + beta r^-(l+1),  for l = 1: alpha r + beta/r^2,
+  ! *        alpha = i omega mu0 a R^(1-l) / (l+1)   (from the source part a),
+  ! *        beta  = -i omega mu0 b R^(l+2) / l      (from the induced part b).
+  ! *    The ratio b/a is the Earth's Q-response Q_l (l = 1: beta/alpha =
+  ! *    -2 Q_1 R^3), so the Earth below fixes the shape of psi in the air, and
+  ! *    the normalization fixes its scale. Over a thin shell (d_air << R) both
+  ! *    terms are linear in h to first order, and the flat profile returns.
+  ! *  - With d_air = 1000 km on R = 6371 km the shell is not thin. The Earth
+  ! *    fixes psi at r = R through its C-response (Z = i omega mu0 C):
+  ! *    C = r psi / d(r psi)/dr at r = R (r outward; the horizontal H is
+  ! *    (1/r) d(r psi)/dr). Where the Earth is a good conductor (|C| << d_air,
+  ! *    psi(R) -> 0, Q_1 -> 1/2, beta -> -alpha R^3), psi(R)/psi(b_top) ->
+  ! *    3 C b_top^2/(b_top^3 - R^3), while the flat profile gives C/d_air. The
+  ! *    ratio (surface E / top-of-air E), spherical over flat, is then
+  ! *        3 b_top^2 / (R^2 + R b_top + b_top^2),  b_top = R + d_air,
+  ! *    = 1.1488 here. With the full C of the 100 Ohm m halfspace it is
+  ! *    1.1487 (4 s) to 1.1474 (1000 s). T5.3 measures 1.1510 at every period:
+  ! *    the spherical primary matches the analytic shell value to 4 digits,
+  ! *    and the Cartesian solver's surface field is 0.3 % below its analytic
+  ! *    C/(C + d_air). So under 'modem' the spherical surface field is 1.15
+  ! *    times the Cartesian one for the same top value, and that is geometry,
+  ! *    not an error. The transfer functions agree (halfspace Z within 0.11 %
+  ! *    of the analytic value).
+  ! * To compare fields with Cartesian runs, use 'modem' and divide out the
+  ! * geometry factor (testing/SFF/unit/surface_e.py), or compare data.
+  ! ***************************************************************************
+
+  ! ***************************************************************************
   ! * target convention and radial normalization for a configuration and
   ! * solver, as FWD1D resolves its OUTPUT_CONVENTION. primary_normalization
   ! * overrides the preset's modem_normalize unless it is 'auto'.
@@ -293,6 +362,7 @@ contains
     select case (trim(cfg%normalization))
     case ('modem'); target_conv%modem_normalize = .true.
     case ('none');  target_conv%modem_normalize = .false.
+    case ('surface'); target_conv%modem_normalize = .false.   ! rescaled per mode later
     end select
 
     ! ModEM normalization is calibrated in the SURFACE radial scale (FWD1D)
@@ -1417,8 +1487,9 @@ contains
     character(len=20)                      :: solver
     real(8), allocatable                   :: depths_km(:), logrho(:), Tfile(:), Tsolve(:), cre(:), cim(:)
     complex(8), allocatable                :: coeffAll(:,:,:), cfile(:), c(:)
-    complex(8)                             :: preset(4,2), factor
+    complex(8)                             :: preset(4,2), factor, ex_c, ey_c
     real(8)                                :: theta0, phi0, d_air, Gnorm
+    integer                                :: ic, jc, k0
     integer                                :: nTx, iTx, imode, nmodes, lmax, ncoeff, nblk, nper_file
     integer                                :: iper, ib, i, istat
     logical                                :: use_b, found, diag
@@ -1559,6 +1630,12 @@ contains
                       ', field in ModEM''s bookkeeping (EGBERTKELBERT2012)'
        if (target_conv%modem_normalize) then
           write(*,'(a)') ' Primary1D: normalization ''modem'': the field is rescaled by 1/(i omega mu0 G)'
+       else if (trim(cfg%normalization) == 'surface') then
+          write(*,'(a,i0,a,i0,a)') ' Primary1D: normalization ''surface'': each mode is divided by its '// &
+               'dominant horizontal E at the surface of the centre cell (',(grid%nx+1)/2,', ', &
+               (grid%ny+1)/2,'), which is then 1'
+          if (cfg%surface_output .or. cfg%qresponse_output .or. trim(cfg%output) == 'global') &
+             write(*,'(a)') ' Primary1D: (the FWD1D diagnostic files are not rescaled: ''none'')'
        else
           write(*,'(a)') ' Primary1D: normalization ''none'': the field is not rescaled'
        end if
@@ -1615,6 +1692,25 @@ contains
              write(msg,'(a,i0,a,i0)') 'Primary1D: the primary field has NaN values, transmitter ',iTx, &
                                       ', mode ',imode
              call errStop(trim(msg))
+          end if
+          if (trim(cfg%normalization) == 'surface') then
+             ! E = 1 at the surface at the centre: the dominant horizontal
+             ! component, averaged over the two surface edges of the centre cell
+             ic = (grid%nx+1)/2 ; jc = (grid%ny+1)/2 ; k0 = grid%nzAir+1
+             ex_c = 0.5d0*(eMT%x(ic,jc,k0) + eMT%x(ic,jc+1,k0))
+             ey_c = 0.5d0*(eMT%y(ic,jc,k0) + eMT%y(ic+1,jc,k0))
+             if (abs(ex_c) >= abs(ey_c)) then
+                factor = ex_c
+             else
+                factor = ey_c
+             end if
+             if (abs(factor) == 0.0d0) then
+                write(msg,'(a,i0,a,i0,a)') 'Primary1D: primary_normalization = ''surface'': the field of '// &
+                     'transmitter ',iTx,', mode ',imode,' is zero at the surface of the centre cell'
+                call errStop(trim(msg))
+             end if
+             factor = 1.0d0/factor
+             eMT%x = factor*eMT%x ; eMT%y = factor*eMT%y ; eMT%z = factor*eMT%z
           end if
           eMT%grid => grid
           eAllPrimary%solns(iTx)%pol(imode) = eMT

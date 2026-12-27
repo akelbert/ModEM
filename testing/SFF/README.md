@@ -21,7 +21,7 @@ The plan, the list of tests and the results log are in
 | `unit/run_step3_gnu.sh <buildroot> <global1d>` | Step 3 tests T3.1–T3.8 (the computed primary in `-F` runs; anchors against FWD1D on the dump's grid); `TC=intel` or `unit/run_step3_intel.sh` for ifx, which also compares with the gnu primaries |
 | `unit/run_step4.sh <buildroot>` | Step 4 tests T4.1–T4.7 (`primary_model = 'average'`, both `average_rule`s, and the report on the layered model); `TC=intel` for ifx, which also compares with the gnu primaries |
 | `unit/run_step5.sh <buildroot>` | Step 5 tests T5.1–T5.6 (the per-type configuration: `&forward`, `&forward_mt`, ..., the `spherical_mt` preset and default, the report, `namelist.resolved.nl`, the refusals, mixed MT + TIDE data, and the default vs Cartesian on the (EK) cylinder); `TC=intel` for ifx, which also compares with the gnu run |
-| `unit/surface_e.py cart <sph> <cart> <hs_sph> <hs_cart>`, `norm <none> <modem>` | T5.3: the surface field vs Cartesian (per-cell surface / top-of-air transfer, the halfspace geometry factor divided out), and `'none'` / `'modem'` = iωμ₀G |
+| `unit/surface_e.py cart <sph> <cart> <hs_sph> <hs_cart>`, `norm <none> <modem>`, `surface <surf> <surf_air2> <modem> <modem_air2>` | T5.3: the surface field vs Cartesian (per-cell surface / top-of-air transfer, the halfspace geometry factor divided out); `'none'` / `'modem'` = iωμ₀G; `'surface'`: E = 1 at the surface at the centre for two air thicknesses, and the same field in the earth (see the section below) |
 | `make_equator_km.py <cart.rho> <out.rho> [--data sph.dat cart.dat out.dat]` | the (EK) variant: the Cartesian model as a spherical one at the equator, with the same cell widths in km |
 | `unit/average_ref.py [--boundary] <model.rho> <Primary1D.model.prm> [tol]` | T4.2: the depth-averaged model, from true spherical-cell volumes (volume rule) or the median over the side cells (`--boundary`), against the run's |
 | `unit/perturb_rho.py <in.rho> <out.rho> [a]` | adds a deterministic lateral pattern, so that every layer's side cells differ (T4.2) |
@@ -42,3 +42,88 @@ whose inputs are local, below).
 and `debug-serial/CylinderModel/` (the matched Cartesian and spherical cylinder models).
 `shift_origin.py` writes the `_E` models into `debug-serial/CylinderModel/E/`. The unit tests
 also read `ModEM-global1d/MTsource/`.
+
+## The scale of the primary field, and why spherical surface fields differ from Cartesian ones
+
+Read this before comparing **fields** (`.esoln`) between the spherical SFF and Cartesian
+ModEM. Data (impedances, tipper) do not depend on any of it. They are ratios of fields of the
+same source modes, so the scale of the source cancels (T5.1: the halfspace Z is within 0.11 %
+of the analytic value for every normalization).
+
+**`primary_normalization`** (`&forward` or `&forward_<type>`) sets the scale of a computed
+primary. The 1D field of a given source does not depend on where the grid's air ends; only
+`'modem'` brings in the air thickness.
+
+| value | the primary is scaled so that | depends on the air layers? |
+|---|---|---|
+| `'none'` | it is the field of the source as the source convention defines it (use b: the file's coefficients, unmodified) | no |
+| `'modem'` | E ≈ 1 at the **top of the air**: the Cartesian code's convention. The field is multiplied by 1/(iωμ₀G), G = (3/2)·√(3/(4π))·d_air, with d_air the air thickness (top of the grid minus the Earth radius) | **yes, by construction** (∝ 1/d_air) |
+| `'surface'` | each mode's dominant horizontal E is 1 **at the surface**, in the centre cell of the region (the mean of the cell's two surface edges) | no |
+| `'auto'` (default) | `'modem'` for the MT plane-wave preset (use a), `'none'` for a source file | — |
+
+`'modem'` is the default because it imitates the Cartesian field magnitudes. It gives E = 1
+at the top only approximately: G is the l = 1 surface field per unit source in the
+deep-induction limit at the equator, times d_air. Rerun with another air thickness and the
+'modem' field below the air changes by the ratio of the thicknesses (T5.3 prints it). The
+'surface' field stays the same.
+
+### The Cartesian surface field
+
+Cartesian ModEM sets E = 1 at the top of the air. In the flat air (σ = 0, quasi-static, no
+lateral variation) d²E/dz² = 0, so E is linear in the height h above the ground:
+
+$$E(h) = E_s\,(1 + h/C), \qquad C = -E/(\partial E/\partial z) \text{ at the surface (z down)},$$
+
+where C is the Earth's C-response. With E(d_air) = 1, the surface field is
+**E_s = C/(C + d_air)**: it depends on the air thickness and on the period. Under `'surface'`
+the spherical code has E_s = 1 instead. The two fields then differ by (C + d_air)/C, by design.
+
+### The spherical air shell: E = αr + β/r², not linear
+
+In the insulating air shell the magnetic field is a potential field, **H** = −∇V, with
+
+$$V = R\left[a\,(r/R)^l + b\,(R/r)^{l+1}\right] Y_l^m,$$
+
+where a is the external (source) part and b the internal (induced) part. The E-field of the
+mode is toroidal, **E** = ψ(r) r̂ × ∇₁Y_l^m (∇₁: the gradient on the unit sphere). Its curl
+has the radial component −l(l+1)ψY_l^m/r. Faraday's law (e^{−iωt}),
+∇×**E** = iωμ₀**H** with H_r = −∂V/∂r, then gives
+
+$$\psi(r) = \alpha\, r^l + \beta\, r^{-(l+1)}, \qquad
+\alpha = \frac{i\omega\mu_0\, a\, R^{1-l}}{l+1}, \qquad
+\beta = -\frac{i\omega\mu_0\, b\, R^{l+2}}{l}.$$
+
+For the MT source (l = 1) this is **ψ(r) = αr + β/r²**. Both coefficients come from the
+magnetic potential:
+- α comes from the source part a;
+- β comes from the induced part b;
+- their ratio is set by the Earth below: b/a is the Q-response Q₁, so β/α = −2Q₁R³;
+- the normalization sets the common scale of the two.
+
+Over a thin shell (d_air ≪ R) both terms are linear in h to first order, and the flat
+profile returns.
+
+With d_air = 1000 km on R = 6371 km, the shell is not thin. The Earth fixes ψ at r = R
+through its C-response (Z = iωμ₀C). With r pointing outward, the horizontal H is
+(1/r)·d(rψ)/dr, so C = rψ/(d(rψ)/dr) at r = R. Take a good conductor (|C| ≪ d_air,
+ψ(R) → 0, Q₁ → ½, β → −αR³) and b_top = R + d_air. Then
+
+$$\frac{\psi(R)}{\psi(b_{top})} \to \frac{3\,C\,b_{top}^2}{b_{top}^3 - R^3},
+\quad\text{while the flat profile gives}\quad \frac{C}{d_{air}},$$
+
+so (surface E / top-of-air E), spherical over flat, is
+
+$$\frac{3\,b_{top}^2}{R^2 + R\,b_{top} + b_{top}^2} = 1.1488.$$
+
+With the full C of the 100 Ω·m halfspace it is 1.1487 at 4 s and 1.1474 at 1000 s. T5.3
+measures **1.1510**, the same in every cell, period and mode to 7.8e-4:
+- the spherical primary matches the analytic shell value to 4 digits (|E_s/E_top| = 0.11929
+  at 1000 s, both);
+- the Cartesian solver's surface field is 0.3 % below its analytic C/(C + d_air).
+
+Under `'modem'`, then, the spherical surface field is about 1.15 times the Cartesian one for
+the same top value. That is geometry, not an error.
+
+**To compare fields with a Cartesian run:** compare (surface E / top-of-air E) of the same
+component in the same cell, and divide out the halfspace geometry factor, as
+`unit/surface_e.py cart` does. Or compare data.

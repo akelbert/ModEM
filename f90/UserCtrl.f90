@@ -1389,7 +1389,10 @@ Contains
       write(nl_fid, '(a)') '    !   primary_field_file = "..."              when primary_field = "file" (.esoln)'
       write(nl_fid, '(a)') '    !   primary_source_file = "..."            spherical-harmonic source (use b); needed for'
       write(nl_fid, '(a)') '    !                                           a computed primary of non-MT transmitters'
-      write(nl_fid, '(a)') '    !   primary_normalization = "auto" | "modem" | "none"'
+      write(nl_fid, '(a)') '    !   primary_normalization = "auto" | "modem" | "none" | "surface"'
+      write(nl_fid, '(a)') '    !        scale of a computed primary (the data do not depend on it): modem ='
+      write(nl_fid, '(a)') '    !        E = 1 at the top of the air, as Cartesian ModEM (depends on the air'
+      write(nl_fid, '(a)') '    !        thickness); surface = E = 1 at the surface at the region centre'
       write(nl_fid, '(a)') '/'
       write(nl_fid, '(a)') '&forward_mt'
 #ifdef BUILD_SPHERICAL

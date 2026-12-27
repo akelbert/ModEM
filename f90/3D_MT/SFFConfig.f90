@@ -366,9 +366,9 @@ contains
        call errStop(trim(who)//": primary_field must be 'file' or 'compute' (got '"//trim(pf)//"')")
     end select
     select case (trim(pn))
-    case ('auto', 'modem', 'none')
+    case ('auto', 'modem', 'none', 'surface')
     case default
-       call errStop(trim(who)//": primary_normalization must be 'auto', 'modem' or 'none' (got '"// &
+       call errStop(trim(who)//": primary_normalization must be 'auto', 'modem', 'none' or 'surface' (got '"// &
                     trim(pn)//"')")
     end select
     if (trim(pm) == 'average' .and. trim(pf) == 'file') then

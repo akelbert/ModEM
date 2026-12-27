@@ -144,10 +144,13 @@ value came from, and writes it to ``namelist.resolved.nl``. Used as
     |                       |                   |           | uses the plane-wave source rotated to the model region.       |
     +-----------------------+-------------------+-----------+---------------------------------------------------------------+
     | primary_normalization | 'auto', 'modem',  | 'auto'    | Scale of a computed primary; the data do not depend on it.    |
-    |                       | 'none'            |           | 'modem': E = 1 at the top of the air, the Cartesian code's    |
-    |                       |                   |           | convention, so it depends on the air thickness. 'none': as    |
-    |                       |                   |           | the source defines it. 'auto': 'modem' for the MT plane-wave  |
-    |                       |                   |           | source, 'none' for a source file.                             |
+    |                       | 'none', 'surface' |           | 'modem': E = 1 at the top of the air, the Cartesian code's    |
+    |                       |                   |           | convention, so it depends on the air thickness. 'surface':    |
+    |                       |                   |           | each mode's dominant horizontal E = 1 at the surface at the   |
+    |                       |                   |           | region centre, for any air layers. 'none': as the source      |
+    |                       |                   |           | defines it. 'auto': 'modem' for the MT plane-wave source,     |
+    |                       |                   |           | 'none' for a source file. The spherical surface field differs |
+    |                       |                   |           | from the Cartesian one by design: see testing/SFF/README.md.  |
     +-----------------------+-------------------+-----------+---------------------------------------------------------------+
     | esoln_output          | 'ALL',            | 'ALL'     | EM solution output granularity (&forward only).               |
     |                       | 'PER_PERIOD',     |           | 'ALL': Write all esolns output into one file.                 |

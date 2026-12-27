@@ -12,7 +12,10 @@
 #        at all sites, 2 % / 1 deg at the near-1D sites; (U) informational
 #   T5.3 the field itself vs Cartesian (surface_e.py cart: polarization, sign, magnitude
 #        once the two source scalings are taken out), and primary_normalization = 'none'
-#        (a preset override) vs the default 'modem' scale (surface_e.py norm)
+#        (a preset override) vs the default 'modem' scale (surface_e.py norm), and
+#        primary_normalization = 'surface': E = 1 at the surface at the centre with 1000 km
+#        and 500 km of air, the same field in the earth, and the same data as 'modem'
+#        (surface_e.py surface; the halfspace and the cylinder)
 #   T5.4 (E) vs (U) halfspace, default: the same data (rel <= 1e-12)
 #   T5.5 per-type configuration: mixed MT + TIDE data -- default (TIDE keeps its own
 #        source), and TIDE with the SFF (use b) next to the MT default: each type's data
@@ -58,6 +61,10 @@ DMIX=$D/cyl_sph_tide.dat; DTIDE=$D/cyl_sph_tide_only.dat; SRC=$D/tide_source_1mo
 nlw() { local f=$1; shift; printf '%s\n' "$@" > "$f"; }     # one line per argument
 nlw nl_mt_preset.nl  "&forward_mt" "  preset = 'spherical_mt'" "/"
 nlw nl_mt_none.nl    "&forward_mt" "  preset = 'spherical_mt'" "  primary_normalization = 'none'" "/"
+nlw nl_mt_surface.nl "&forward_mt" "  preset = 'spherical_mt'" "  primary_normalization = 'surface'" "/"
+# the same forward control with the air top at 500 km instead of 1000 km
+sed 's/^\(Number of air layers and min top dz in km *: *12\) 1000\./\1 500./' "$D/sff_test.fwd" > fwd500.ctrl
+grep -q ': 12 500\.' fwd500.ctrl || { echo "fwd500.ctrl: the air-layer line was not changed"; exit 1; }
 nlw nl_all_preset.nl "&forward" "  preset = 'spherical_mt'" "/"
 TIDE_ON=("&forward_tide" "  SFF = .true." "  primary_model = 'average'" "  primary_field = 'compute'")
 nlw nl_tide_src.nl   "${TIDE_ON[@]}" "  primary_source_file = 'tide_source_1mode.prm'" "/" \
@@ -77,9 +84,9 @@ OFF=$D/sff_off.nl
 ( mkdir -p tmpl_sph && cd tmpl_sph && rm -f namelist.modem.nl && "$SPH" -N > run.log 2>&1 ) || true
 ( mkdir -p tmpl_cart && cd tmpl_cart && rm -f namelist.modem.nl && "$CART" -N > run.log 2>&1 ) || true
 
-run() {  # run <name> <exe> <model> <template> [namelist] [extra file]
+run() {  # [FWD=<forward control file>] run <name> <exe> <model> <template> [namelist] [extra file]
     local W=$S/$1; rm -rf "$W"; mkdir -p "$W"
-    cp "$3" "$W/model.rho"; cp "$4" "$W/template.dat"; cp "$D/sff_test.fwd" "$W/fwd.ctrl"
+    cp "$3" "$W/model.rho"; cp "$4" "$W/template.dat"; cp "${FWD:-$D/sff_test.fwd}" "$W/fwd.ctrl"
     [ -n "$5" ] && cp "$5" "$W/namelist.modem.nl"
     [ -n "$6" ] && cp "$6" "$W/"
     local t0=$(date +%s)
@@ -112,6 +119,10 @@ gate run hs_U_preset "$SPH" "$HS_U" "$DU" nl_mt_preset.nl &
 wait
 gate run hs_U_allpreset "$SPH" "$HS_U" "$DU" nl_all_preset.nl &
 gate run hs_EK_none "$SPH" hs_EK.rho "$DEK" nl_mt_none.nl &
+gate run hs_EK_surf "$SPH" hs_EK.rho "$DEK" nl_mt_surface.nl &
+FWD=$S/fwd500.ctrl gate run hs_EK_surf500 "$SPH" hs_EK.rho "$DEK" nl_mt_surface.nl &
+FWD=$S/fwd500.ctrl gate run hs_EK_500 "$SPH" hs_EK.rho "$DEK" &
+gate run cyl_EK_surf "$SPH" cyl_EK.rho "$DEK" nl_mt_surface.nl &
 gate run cyl_U_tmpl "$SPH" "$CYL_U" "$DU" tmpl_sph/namelist.modem.nl &
 gate run cyl_EK_off "$SPH" cyl_EK.rho "$DEK" "$OFF" &
 wait
@@ -164,6 +175,13 @@ echo "##### T5.3 the field vs Cartesian; primary_normalization = 'none'"
 gate "$PY" "$HERE/surface_e.py" cart cyl_EK/out.esoln cart_cyl/out.esoln hs_EK/out.esoln cart_hs/out.esoln
 gate "$PY" "$HERE/surface_e.py" norm hs_EK_none/out.esoln hs_EK/out.esoln
 gate cmpd hs_EK_none/out.dat hs_EK/out.dat --label-a none --label-b modem --tol 1e-10 --ptol 1e-8
+echo "--- primary_normalization = 'surface': E = 1 at the surface at the centre, for any air layers"
+gate "$PY" "$HERE/surface_e.py" surface hs_EK_surf/out.esoln hs_EK_surf500/out.esoln hs_EK/out.esoln hs_EK_500/out.esoln
+gate cmpd hs_EK_surf/out.dat hs_EK/out.dat --label-a surface --label-b modem --tol 1e-10 --ptol 1e-8
+# the cylinder: a rescaled RHS converges along another path, so equal to the solver tolerance
+gate cmpd cyl_EK_surf/out.dat cyl_EK/out.dat --label-a "surface (cylinder)" --label-b modem --tol 1e-4 --ptol 0.01
+echo "--- informational: the halfspace with 500 km of air vs analytic"
+cmpd hs_EK_500/out.dat an_EK.dat --label-a "default, 500 km air" --label-b analytic | grep "ZXY\|ZYX" || true
 
 echo "##### T5.4 (E) vs (U) halfspace, default"
 gate cmpd hs_E/out.dat hs_U/out.dat --label-a E --label-b U --tol 1e-12 --ptol 1e-9
