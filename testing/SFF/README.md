@@ -34,7 +34,9 @@ The plan, the list of tests and the results log are in
 | `unit/usa_coarse.grd` | the USA 0.25° grid with 8×8 lateral cells merged (36×17×59), for the Step 2 tests |
 
 `baseline/<toolchain>/<case>.dat` holds the pristine-code responses (commit `802ba091`) that
-regressions are compared against.
+regressions are compared against: B1 and B2 (the six cylinder and halfspace cases), and B3
+(`sph_E2mode`, 31 MB, and `sph_E2mode_raw`: the `-E` file-primary SFF on the USA 0.25° grid,
+whose inputs are local, below).
 
 **Local data, not in git:** the large models come from `debug/` (USA 0.25°, the `-E` inputs)
 and `debug-serial/CylinderModel/` (the matched Cartesian and spherical cylinder models).
