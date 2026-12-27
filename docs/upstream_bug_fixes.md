@@ -30,7 +30,9 @@ To carry a fix over:
 | 7 | The `&io` reader reports "section '&forward' was read" | `5e96df46` | pure | `develop` only |
 | 8 | With mixed transmitter types, a transmitter reuses the previous one's RHS (`b0`) | `ee55c24a` | pure | present |
 | 9 | With ifx, the `-N` namelist template does not run: long lines wrap | `9c08c336` | pure | present |
-| 10 | MPI `-M` (and MPI `-A J`): J m is linearized about the wrong field, so it is ~0 | `JMULT_FIX` | pure | `develop` only |
+| 10 | MPI `-M` (and MPI `-A J`): J m is linearized about the wrong field, so it is ~0 | `6c5f3fcf` | pure | `develop` only |
+| 11 | MPI, boundary values from a file: the workers unpack yZMax into xZMax | `MPIBC_FIX` | pure | present |
+| 12 | MPI, boundary values from a file: a worker's solve starts from its previous task's solution | `MPIBC_FIX` | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 
@@ -167,6 +169,38 @@ To carry a fix over:
 - **Fix:** `eAll_temp%solns(iper)` in both calls.
 - **Checks:** MPI `-M` now equals serial (Step 7, `run_step7.sh`, np = 2, 3, 5); MPI `-A J`
   equals serial (`run_adjoint_matrix.sh`).
+
+### 11. MPI workers unpack the yZMax boundary face into xZMax
+
+- **File:** `f90/3D_MT/Sub_MPI.f90` (`UnPack_boundary_para_vec`).
+- **Bug:** the master packs the 12 boundary faces of each (transmitter, mode) in order, ending
+  with xZMax, yZMax. The workers unpack the last one into `cb%xZMax` again. So on every worker,
+  xZMax holds the yZMax values and yZMax keeps its initial values (zero).
+- **Who is affected:** MPI runs whose boundary values come from a file, which the master sends
+  to the workers through `BC_from_file`: nested BCs (`read_E0_from_File`), an RHS file
+  (`BC_FROM_RHS_FILE`), and an E-field file with a job other than `-E` (`BC_FROM_E0_FILE`,
+  for example `-A L`, `-A P`). Serial runs and runs with BCs computed internally are not
+  affected.
+- **Fix:** unpack into `cb%yZMax`.
+- **Checks:** together with #12, MPI `-A L` and `-A P` with a random field file (the `-A e`
+  output) give the same numbers as serial to every printed digit, where they differed by 2e-3
+  and 16 % (`run_adjoint_matrix.sh`).
+
+### 12. MPI, boundary values from a file: the solve starts from the previous task's solution
+
+- **File:** `f90/3D_MT/ForwardSolver.f90` (`fwdSetup`, MT case).
+- **Bug:** `FWDSolve3D` starts from the field it is given. With BCs computed internally,
+  `ComputeBC` puts the 1D starting field there, in serial and in MPI alike. With BCs from a
+  file, nothing does: serial starts each transmitter from zero, but an MPI worker starts from
+  its previous task's solution. The results agree only to the solver tolerance (1e-7), so MPI
+  does not reproduce serial and depends on the task order.
+- **Who is affected:** the same runs as #11. The difference is at the solver tolerance, but an
+  ill-conditioned background (random boundary values in `-A L`, `-A P`) magnifies it to 2e-3
+  and 16 %.
+- **Fix:** with BCs from a file, set the starting field to zero (`call zero(e0%pol(j))`), as
+  serial already has it; serial results do not change.
+- **Checks:** serial `-A L`, `-A P`, `-A S` give the same numbers before and after; MPI equals
+  serial (see #11).
 
 ## ModEM-global1d (`upstream/global1d`) and ModEM-global
 
