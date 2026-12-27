@@ -4,6 +4,8 @@ rem
 rem Usage: build_intel.bat <ModEM source root> <build root> config [config ...]
 rem   configs: cart sph sph-dbg cart-mpi sph-mpi
 rem Each config builds into <build root>\intel-<config>\ .
+rem FORM=MF/SP/SP2 (environment; default SP2) picks the forward formulation; MF and SP
+rem build into <build root>\intel-<mf/sp>-<config>\ (Mod3DMT_MF.exe, Mod3DMT_SP.exe, ...).
 rem Requires Intel oneAPI (setvars.bat) and Visual Studio 2022 (bundled CMake + Ninja).
 setlocal
 rem Environment: MSVC linker (vcvars64), then the ifx and Intel MPI component scripts.
@@ -22,20 +24,24 @@ shift & shift
 set "VSCM=C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake"
 set "PATH=%VSCM%\CMake\bin;%VSCM%\Ninja;%PATH%"
 if not exist "%ROOT%" mkdir "%ROOT%"
+if not defined FORM set "FORM=SP2"
+set "FTAG="
+if /i "%FORM%"=="MF" set "FTAG=mf-"
+if /i "%FORM%"=="SP" set "FTAG=sp-"
 
 :loop
 if "%~1"=="" goto :done
 set "CFG=%~1"
-set "B=%ROOT%\intel-%CFG%"
-set "COMMON=-G Ninja -DFORWARD_FORMULATION=SP2 -DMODEM_BUILD_DIMS=3D -DBUILD_GPU=OFF -DBUILD_HDF5=OFF -DCMAKE_Fortran_COMPILER=ifx"
+set "B=%ROOT%\intel-%FTAG%%CFG%"
+set "COMMON=-G Ninja -DFORWARD_FORMULATION=%FORM% -DMODEM_BUILD_DIMS=3D -DBUILD_GPU=OFF -DBUILD_HDF5=OFF -DCMAKE_Fortran_COMPILER=ifx"
 if "%CFG%"=="cart"     set "OPTS=-DCMAKE_BUILD_TYPE=Release -DBUILD_MPI=OFF"
 if "%CFG%"=="sph"      set "OPTS=-DCMAKE_BUILD_TYPE=Release -DBUILD_MPI=OFF -DBUILD_SPHERICAL=ON -DFORCE_SPHERICAL=ON"
 if "%CFG%"=="sph-dbg"  set "OPTS=-DCMAKE_BUILD_TYPE=Debug -DBUILD_MPI=OFF -DBUILD_SPHERICAL=ON -DFORCE_SPHERICAL=ON -DCMAKE_Fortran_FLAGS_DEBUG="/Od /Zi /check:all /fpe:0 /traceback""
 if "%CFG%"=="cart-mpi" set "OPTS=-DCMAKE_BUILD_TYPE=Release -DBUILD_MPI=ON"
 if "%CFG%"=="sph-mpi"  set "OPTS=-DCMAKE_BUILD_TYPE=Release -DBUILD_MPI=ON -DBUILD_SPHERICAL=ON -DFORCE_SPHERICAL=ON"
-echo === [intel-%CFG%] configure
+echo === [intel-%FTAG%%CFG%] configure
 cmake -S "%SRC%" -B "%B%" %COMMON% !OPTS! > "%B%.configure.log" 2>&1 || (type "%B%.configure.log" & exit /b 1)
-echo === [intel-%CFG%] build
+echo === [intel-%FTAG%%CFG%] build
 cmake --build "%B%" > "%B%.build.log" 2>&1 || (findstr /i /c:"error" "%B%.build.log" & exit /b 1)
 dir /b "%B%\Mod3DMT_*.exe"
 shift
