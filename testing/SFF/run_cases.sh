@@ -14,6 +14,8 @@
 # Environment:  TESTDATA (default: <repo>/debug-serial/CylinderModel) -- large models
 #               NAMELIST (optional) -- copied into each case directory as namelist.modem.nl
 #               JOBS (default 6) -- cases run in parallel
+#               CART_EXE, SPH_EXE (optional) -- other executables (MF, SP, MPI builds)
+#               LAUNCH (optional) -- a launcher prefix, e.g. "mpirun -np 3"
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
@@ -31,8 +33,8 @@ if [ "$TC" = intel ]; then
 else
     EXT=
 fi
-CART="$BROOT/$TC-cart/Mod3DMT_SP2$EXT"
-SPH="$BROOT/$TC-sph/Mod3DMT_SP2_SPH$EXT"
+CART=${CART_EXE:-$BROOT/$TC-cart/Mod3DMT_SP2$EXT}
+SPH=${SPH_EXE:-$BROOT/$TC-sph/Mod3DMT_SP2_SPH$EXT}
 
 case_args() {   # -> EXE MODEL DATA
     case $1 in
@@ -74,13 +76,13 @@ run_job() {
         cp "$EDATA/fwd.ctrl" fwd.ctrl
         # ModEM file-name arguments are character(80): pass relative paths
         local E; E=$(realpath --relative-to=. "$EDATA")
-        "$EXE" -E model.rho "$E/USA.0.25x0.25.1D.rho" "$E/USA.0.25x0.25.E1D.TIE.LMM1-2.3per.soln" template.dat out.dat out.esoln fwd.ctrl
+        $LAUNCH "$EXE" -E model.rho "$E/USA.0.25x0.25.1D.rho" "$E/USA.0.25x0.25.E1D.TIE.LMM1-2.3per.soln" template.dat out.dat out.esoln fwd.ctrl
     else
-        "$EXE" -F model.rho template.dat out.dat out.esoln fwd.ctrl
+        $LAUNCH "$EXE" -F model.rho template.dat out.dat out.esoln fwd.ctrl
     fi
 }
 export -f run_one case_args run_job
-export RROOT TC CART SPH TESTDATA DATA NAMELIST EDATA
+export RROOT TC CART SPH TESTDATA DATA NAMELIST EDATA LAUNCH
 # the nest_ cases need their base case's solution: run them after the others
 BASE_CASES=$(printf '%s\n' $CASES | grep -v '^nest_' || true)
 NEST_CASES=$(printf '%s\n' $CASES | grep '^nest_' || true)
