@@ -16,7 +16,7 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
-### 2026-12-27 (Step 8: the -E source path, the output, the header; to be confirmed)
+### 2026-12-27 (Step 8: the -E source path, the output, the header; confirmed by the user 2026-12-28)
 - **`-E` tells a source `.prm` from a primary field by the file itself**, not by a namelist
   switch (the design's option B). Step 5 made `-E` take its primary from the command line and
   refuse the forward keys in the namelist, so a switch there no longer fits. A third argument
