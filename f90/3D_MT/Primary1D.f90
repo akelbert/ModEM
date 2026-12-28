@@ -111,7 +111,7 @@ module Primary1D
 
   public :: primary1D_available
   public :: primary1d_configure
-  public :: primary1d_convention_name
+  public :: primary1d_convention_name, primary1d_normalization_name
   public :: primary1d_compute, primary1d_esoln_name, primary1d_cartesian_message
   public :: primary1d_ensure
 #ifdef BUILD_SPHERICAL
@@ -243,6 +243,32 @@ contains
        name = 'EGBERTKELBERT2012_MODEM'
     end if
   end function primary1d_convention_name
+
+  ! ***************************************************************************
+  ! * the normalization of a computed primary, resolved: 'modem', 'none' or
+  ! * 'surface'. 'auto' takes the source convention's own (modem_normalize):
+  ! * 'modem' for the MT preset (use a, EGBERTKELBERT2012_MODEM), and for a
+  ! * source file that convention's; LWS and the others give 'none'.
+  function primary1d_normalization_name(cfg) result(name)
+    type(primary1d_cfg_t), intent(in) :: cfg
+    character(len=8)                  :: name
+#ifdef BUILD_SPHERICAL
+    type(output_convention_t)         :: native, target_conv
+    character(len=12)                 :: eff_radial
+#endif
+    name = lower(adjustl(cfg%normalization))
+    if (trim(name) /= 'auto') return
+#ifdef BUILD_SPHERICAL
+    call primary1d_resolve_conventions(cfg, native, target_conv, eff_radial)
+    if (target_conv%modem_normalize) then
+       name = 'modem'
+    else
+       name = 'none'
+    end if
+#else
+    name = 'none'
+#endif
+  end function primary1d_normalization_name
 
   ! ***************************************************************************
   ! * what the averaged layered model is, in words

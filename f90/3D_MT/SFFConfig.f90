@@ -48,7 +48,8 @@ module SFFConfig
   use transmitters,  only: txDict
   use ForwardSolver, only: SFF_ON
   use Primary1D,     only: primary1d_cfg_t, p1d_cfg, primary1D_available, &
-                           primary1d_cartesian_message, primary1d_convention_name
+                           primary1d_cartesian_message, primary1d_convention_name, &
+                           primary1d_normalization_name
 
   implicit none
   private
@@ -83,7 +84,7 @@ module SFFConfig
   character(len=*), parameter, public :: SFF_RESOLVED_NAMELIST = 'namelist.resolved.nl'
 
   public :: sff_resolve, sff_report, sff_write_resolved, sff_primary_cfg, sff_output_tag
-  public :: sff_check_grid
+  public :: sff_check_grid, sff_esoln_tag
 
 contains
 
@@ -151,20 +152,89 @@ contains
   end subroutine sff_resolve
 
   ! ***************************************************************************
-  ! * -E: the command-line primary for every type
+  ! * -E: the command-line primary for every type. The third argument is the
+  ! * primary E-field (an .esoln), or a source .prm (a global1d harmonic source
+  ! * file, "Format: harmonic ..."): then the primary is computed from it (use
+  ! * b). The second argument is the primary 1D model file (.rho or global1d
+  ! * .prm), or 'average' (the depth average of the 3D model; with a source
+  ! * only, as a field file comes with its own 1D model).
   subroutine from_command_line(t, model1d, emsoln)
     integer, intent(in)      :: t
     character(*), intent(in) :: model1d, emsoln
     type(sff_type_cfg_t), pointer :: c
+    logical :: source, average
     c => sffCfg(t)
+    source = is_source_prm(emsoln)
+    average = (lower(adjustl(model1d)) == 'average')
     c%on = .true.; c%group = -2
     c%mechanism = 'secondary field formulation (SFF)'
-    c%why = 'the -E job: the primary 1D model and E-field are command-line arguments'
-    c%value = [character(len=256) :: 'none', 'file', model1d, 'file', emsoln, 'none', 'auto']
     c%origin = 'command line (-E)'
-    c%origin(K_PRESET) = 'not used'; c%origin(K_SOURCE) = 'not used (field from a file)'
-    c%origin(K_NORM) = 'not used (field from a file)'
+    c%origin(K_PRESET) = 'not used'
+    if (source) then
+       c%why = 'the -E job: the primary 1D model and the source (.prm) are command-line arguments; '// &
+               'the primary is computed from the source (use b)'
+       c%value = [character(len=256) :: 'none', 'file', model1d, 'compute', 'none', emsoln, 'auto']
+       c%origin(K_FIELD) = 'command line (-E): a source .prm'
+       c%origin(K_FIELD_FILE) = 'not used (field computed)'
+       c%origin(K_NORM) = 'not set (default)'
+    else
+       c%why = 'the -E job: the primary 1D model and E-field are command-line arguments'
+       c%value = [character(len=256) :: 'none', 'file', model1d, 'file', emsoln, 'none', 'auto']
+       c%origin(K_SOURCE) = 'not used (field from a file)'
+       c%origin(K_NORM) = 'not used (field from a file)'
+    end if
+    if (average) then
+       if (.not. source) call errStop('-E: ''average'' as the primary 1D model needs a source .prm '// &
+            'as the third argument; a primary E-field file comes with its own 1D model: give that '// &
+            'model file instead ('//trim(emsoln)//' is not a source .prm)')
+       c%value(K_MODEL) = 'average'; c%value(K_MODEL_FILE) = 'none'
+       c%origin(K_MODEL) = 'command line (-E): ''average'''
+       c%origin(K_MODEL_FILE) = 'not used (the average of the 3D model)'
+    end if
   end subroutine from_command_line
+
+  ! ***************************************************************************
+  ! * a global1d harmonic source file: the first non-blank line is
+  ! * "Format: harmonic periods P modes M ..." (an .esoln is binary; a layered
+  ! * model .prm says "Format: harmonic layers N ...")
+  logical function is_source_prm(fname)
+    character(*), intent(in) :: fname
+    character(len=200) :: line
+    integer :: u, ios
+    is_source_prm = .false.
+    open(newunit=u, file=trim(fname), status='old', action='read', form='formatted', iostat=ios)
+    if (ios /= 0) return
+    do
+       read(u, '(a)', iostat=ios) line
+       if (ios /= 0) exit
+       if (len_trim(line) == 0) cycle
+       line = lower(adjustl(line))
+       if (line(1:7) == 'format:') is_source_prm = (index(line(8:), 'harmonic') > 0 .and. &
+                                                    index(line(8:), 'periods') > 0)
+       exit
+    end do
+    close(u)
+  end function is_source_prm
+
+  ! ***************************************************************************
+  ! * a global1d .prm (any "Format: ..." first line), not a ModEM model file
+  logical function is_global1d_prm(fname)
+    character(*), intent(in) :: fname
+    character(len=200) :: line
+    integer :: u, ios
+    is_global1d_prm = .false.
+    open(newunit=u, file=trim(fname), status='old', action='read', form='formatted', iostat=ios)
+    if (ios /= 0) return
+    do
+       read(u, '(a)', iostat=ios) line
+       if (ios /= 0) exit
+       if (len_trim(line) == 0) cycle
+       line = lower(adjustl(line))
+       is_global1d_prm = (line(1:7) == 'format:')
+       exit
+    end do
+    close(u)
+  end function is_global1d_prm
 
   ! ***************************************************************************
   ! * the default: no group sets the forward configuration
@@ -390,6 +460,13 @@ contains
     end if
     if (trim(pm) == 'file') call need_file(K_MODEL_FILE, 'primary_model_file')
     if (trim(pf) == 'file') call need_file(K_FIELD_FILE, 'primary_field_file')
+    ! with a field file, the 1D model is read as a ModEM model (read_modelParam);
+    ! a global1d .prm is read only for a computed primary (Primary1D)
+    if (trim(pm) == 'file' .and. trim(pf) == 'file') then
+       if (is_global1d_prm(c%value(K_MODEL_FILE))) call errStop(trim(who)//': the primary 1D model '// &
+            trim(c%value(K_MODEL_FILE))//' is a global1d .prm; with a primary field file it must be a '// &
+            'ModEM model file (.rho, on the grid). A global1d .prm is read for a computed primary only.')
+    end if
     if (.not. is_none(c%value(K_SOURCE))) then
        inquire(file=trim(c%value(K_SOURCE)), exist=exists)
        if (.not. exists) call errStop(trim(who)//': primary_source_file not found: '//trim(c%value(K_SOURCE)))
@@ -450,6 +527,31 @@ contains
   end function sff_primary_cfg
 
   ! ***************************************************************************
+  ! * the tag of transmitter iTx's fields in an .esoln header (the 20-character
+  ! * version field, which no reader uses; ModEM writes it blank): where the
+  ! * primary came from and its normalization, for a transmitter computed with
+  ! * the SFF. 'SFF preset <norm>' (the MT preset, use a), 'SFF source <norm>'
+  ! * (a source file, use b), 'SFF field file'; <norm> is 'modem', 'none' or
+  ! * 'surface'. Blank otherwise, as before.
+  function sff_esoln_tag(iTx) result(tag)
+    integer, intent(in) :: iTx
+    character(len=20)   :: tag
+    integer             :: t
+    tag = ''
+    if (.not. associated(txDict)) return
+    if (iTx < 1 .or. iTx > size(txDict)) return
+    t = type_index(txDict(iTx)%tx_type)
+    if (.not. sffCfg(t)%on) return
+    if (trim(sffCfg(t)%value(K_FIELD)) == 'file') then
+       tag = 'SFF field file'
+    else if (is_none(sffCfg(t)%value(K_SOURCE))) then
+       tag = 'SFF preset '//trim(primary1d_normalization_name(sff_primary_cfg(t)))
+    else
+       tag = 'SFF source '//trim(primary1d_normalization_name(sff_primary_cfg(t)))
+    end if
+  end function sff_esoln_tag
+
+  ! ***************************************************************************
   ! * '' when one type at most has a computed primary (the output file names of
   ! * Primary1D are then as before); otherwise the type's name
   function sff_output_tag(t) result(tag)
@@ -489,11 +591,7 @@ contains
              line = '       '//SFF_KEY_NAME(j)//'= '''//trim(sffCfg(t)%value(j))//''''
              if (j == K_NORM .and. trim(sffCfg(t)%value(K_NORM)) == 'auto' .and. &
                  trim(sffCfg(t)%value(K_FIELD)) == 'compute') then
-                if (is_none(sffCfg(t)%value(K_SOURCE))) then
-                   line = trim(line)//' (-> ''modem'')'
-                else
-                   line = trim(line)//' (-> ''none'')'
-                end if
+                line = trim(line)//' (-> '''//trim(primary1d_normalization_name(sff_primary_cfg(t)))//''')'
              end if
              if (len_trim(line) < 56) then
                 line = line(1:56)//' '//trim(sffCfg(t)%origin(j))

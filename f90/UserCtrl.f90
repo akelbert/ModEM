@@ -341,6 +341,10 @@ Contains
         write(*,*) '      rFile_Model1D is assumed to store the primary conductivity'
         write(*,*) '      that was used to compute the primary field E1D.'
         write(*,*) '      Total field E = E1D + dE is evaluated and output.'
+        write(*,*) '      Spherical build: rFile_EMsoln1D may instead be a source .prm'
+        write(*,*) '      (global1d "Format: harmonic"); the primary is then computed'
+        write(*,*) '      from it, and rFile_Model1D may be ''average'' (the depth'
+        write(*,*) '      average of rFile_Model).'
         write(*,*) '[INVERSE]'
         write(*,*) ' -I NLCG rFile_Model rFile_Data [lambda eps]'
         write(*,*) '  Here, lambda = the initial damping parameter for inversion'
@@ -496,6 +500,10 @@ Contains
            write(0,*) '(sigma-sigma1d)*E1D for the interior source. This option sets BCs to zero.'
            write(0,*) 'Note that the primary field does not have to be 1D; use for any general sources.'
            write(0,*) 'Assumes the primary field on the same grid as model and at the correct frequencies.'
+           write(0,*) 'Spherical build: rFile_EMsoln1D may instead be a source .prm (a global1d harmonic'
+           write(0,*) 'source file, "Format: harmonic ..."): the primary is then computed from it, with'
+           write(0,*) '&primary1d source_convention (default LWS), and rFile_Model1D may be ''average'''
+           write(0,*) '(the depth average of rFile_Model).'
            write(0,*)
            write(0,*) 'Here, rFile_fwdCtrl is the forward solver control file in the format'
            write(0,*)

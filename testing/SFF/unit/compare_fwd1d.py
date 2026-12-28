@@ -5,8 +5,9 @@ usage: compare_fwd1d.py [--values] <tol> <fileA> <fileB> [<fileA> <fileB> ...]
 
 File types, by extension:
   .esoln   Fortran unformatted sequential (4-byte record markers): the header
-           record must be identical byte for byte; every real or complex
-           record is compared numerically.
+           record must be identical byte for byte, except its first 20 bytes
+           (the version field: since Step 8, the tag saying where the field came
+           from); every real or complex record is compared numerically.
   other    ASCII (.hfield, .efield, .surface, .qresp): the non-numeric tokens
            must be identical, the numeric ones are compared numerically.
 With --values (.esoln written by different writers, e.g. ModEM's
@@ -50,7 +51,7 @@ def cmp_esoln(fa, fb, values=False):
     if values:
         if ra[0][20:44] != rb[0][20:44]:      # nPer, nMode, nx, ny, nz, nzAir
             return None, 'header sizes differ'
-    elif ra[0] != rb[0]:
+    elif ra[0][20:] != rb[0][20:]:           # the version field (the tag) may differ
         return None, 'header record differs'
     worst, nrec = 0.0, 0
     for i in range(1, len(ra)):

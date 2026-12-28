@@ -16,6 +16,38 @@ rely on. They are committed so that people and Claude read the same notes.
 
 ## Decisions (newest first)
 
+### 2026-12-27 (Step 8: the -E source path, the output, the header; to be confirmed)
+- **`-E` tells a source `.prm` from a primary field by the file itself**, not by a namelist
+  switch (the design's option B). Step 5 made `-E` take its primary from the command line and
+  refuse the forward keys in the namelist, so a switch there no longer fits. A third argument
+  whose first non-blank line is `Format: harmonic periods P modes M ...` (a global1d source
+  file) is a source: the primary is computed from it (use b, `primary_field = 'compute'`,
+  `primary_source_file`). Anything else is a primary field file, as before. (A layered-model
+  `.prm` also starts with `Format: harmonic`, but says `layers`, not `periods`.)
+- **The second argument may be `'average'`**, the depth average of the 3D model
+  (`primary_model = 'average'`), with a source only: a field file comes with its own 1D model.
+  Otherwise it is the 1D model file: a ModEM `.rho` on the grid or a global1d layered `.prm`.
+- **Convention and normalization with `-E` and a source:** `&primary1d source_convention`
+  (default `'auto'`, which is LWS for a source file) and `primary_normalization = 'auto'`,
+  which takes the convention's own normalization: `'modem'` for `EGBERTKELBERT2012_MODEM`,
+  `'none'` for LWS. The forward keys stay refused with `-E`. So the `Primary1D.source.prm` that
+  the default run writes (the rotated MT preset, in the EGBERTKELBERT2012 basis) reproduces the
+  default exactly with `source_convention = 'EGBERTKELBERT2012_MODEM'` (T8.1). The report now
+  shows what `'auto'` resolves to from the convention (it said `'none'` for every source file).
+- **The `.esoln` header records the source and the normalization** in its 20-character version
+  field, which no reader uses (ModEM writes it blank): `'SFF preset <norm>'` (use a),
+  `'SFF source <norm>'` (use b), `'SFF field file'`, with `<norm>` = `modem`, `none` or
+  `surface`; blank without the SFF, so the legacy outputs (B1, B2) do not change. A split file
+  (`esoln_output`) has its transmitter's tag; the single file the common tag, or `'mixed'`.
+  The primary dump (`primary_output = 'modem'`) is tagged the same way. The full configuration
+  stays in the run report and `namelist.resolved.nl`.
+- **With a primary field file, the 1D model must be a ModEM model file**: it is read with
+  `read_modelParam`. A global1d `.prm` there used to stop with a raw "End of file"; now the
+  run stops with a message. (A computed primary reads either.)
+- **Per (period, mode) output** was already there (`esoln_output`, Step 2); Step 8 tests that
+  the split files concatenate to the single file, for the total field and the primary dump,
+  in serial, under MPI and with `-E` (T8.3).
+
 ### 2026-12-27 (Step 7: MPI, the primary on demand)
 - **"Each rank computes only its own (iTx, iMode)" means on demand.** The master hands out
   (transmitter, mode) tasks to whichever worker is free (`Master_job_Distribute_Taskes`),
@@ -342,6 +374,14 @@ rely on. They are committed so that people and Claude read the same notes.
   tolerance 1e-10, and a `main` build gives the same digits. The J^T side agrees with SP and
   SP2, so Jmult (MF's linearized forward problem) is the outlier. The matrix records it as
   KNOWN. To investigate (`docs/adjoint_gradient_test_report.md` §4).
+- **ifx: crashes at the end of a run (found 2026-12-27, not from Step 8).**
+  - Serial `-S` (Step 6 `sens_on`, `sens_off`) stops with an access violation in the cleanup,
+    after it has written all its output. The suites gate the outputs and not the job's exit
+    status, so this went unnoticed.
+  - MPI runs sometimes crash the same way after the run report: Step 7's `pout_np3` once in 4,
+    and one MPI `-A J` in the matrix.
+  - gnu shows neither. To investigate with a traceback build; then make the suites gate the
+    exit status.
 
 ---
 
@@ -358,6 +398,21 @@ rely on. They are committed so that people and Claude read the same notes.
     legacy boundary values from the file.
   - On Windows, Intel MPI's `MPI_Init` can fail with "unable to allocate shared memory" when
     many MPI jobs run at once. The matrix now retries such runs.
+- **ifx: the preset source and the written-and-read source are not bit-identical.**
+  - The `-E average src.prm` primary and the preset primary differ by 1.4e-15 on ifx; on gnu
+    they are byte-identical.
+  - ifx writes and reads `es24.16` exactly (tested on 10^6 values), so the coefficient file
+    is not the cause. The two paths reach the coefficients by different arithmetic, which
+    ifx's default fast floating-point model rounds differently.
+  - The total field then differs by about 1e-5, because the solver stops after a different
+    number of iterations.
+  - run_step8 therefore requires identical bytes on gnu and uses tolerances on ifx: 1e-12
+    for the primary and 1e-4 for the total field and the data.
+- **Two routes to the same 1D model agree only to the solver tolerance.** On the cylinder,
+  `-E` with `Primary1D.model.prm` (the averaged model written out) and with `'average'` give
+  the same primary to 1.5e-15, but total fields that differ by 2.5e-5: the log10 round trip
+  of the layer values changes σ₁ᴅ at the rounding level, and the QMR iterations stop at a
+  different count (125 vs 127). On the halfspace (dE = 0) they agree to 1.5e-15.
 - **The gradient test needs a tight solver tolerance.** At the default QMR tolerance (1e-7)
   `-g` showed a 5 % bias between f(m0+dm) − f(m0) and the directional derivative, the same
   with SFF on or off and in the Cartesian build, so not an SFF effect: the finite difference

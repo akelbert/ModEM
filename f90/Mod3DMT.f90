@@ -17,7 +17,8 @@ program Mod3DMT
      use ModelSpace
      use Primary1D, only: primary1d_compute, primary1d_esoln_name, primary1d_cfg_t
      use SFFConfig, only: sffCfg, sff_report, sff_write_resolved, sff_primary_cfg, sff_output_tag, &
-                          SFF_RESOLVED_NAMELIST, K_MODEL, K_MODEL_FILE, K_FIELD, K_FIELD_FILE
+                          SFF_RESOLVED_NAMELIST, K_MODEL, K_MODEL_FILE, K_FIELD, K_FIELD_FILE, &
+                          sff_esoln_tag
      !use mtinvsetup
 
 #ifdef MPI
@@ -44,6 +45,8 @@ program Mod3DMT
      type(timer_t)          :: ptimer
      character(8)           :: ptag
      character(256)         :: mfile
+     ! the .esoln header tags, per transmitter (SFFConfig's sff_esoln_tag)
+     character(len=20), allocatable :: etags(:)
 
 #ifdef MPI
       call  constructor_MPI
@@ -227,8 +230,9 @@ program Mod3DMT
                         ' transmitters in ', elapsed_time(ptimer), ' s; the workers compute the fields on demand'
                 end if
                 if (trim(pcfg%output) == 'modem') then
+                    call esoln_tags(eAllPrimary%nTx)
                     call write_solnVectorMTX(eAllPrimary, trim(primary1d_esoln_name(pcfg, ptag)), &
-                                             cUserDef%esoln_output)
+                                             cUserDef%esoln_output, etags)
                 end if
             end if
         end if
@@ -532,7 +536,8 @@ program Mod3DMT
      if (write_EMsoln) then
          ! write out EM solutions
          write(*,*) 'Saving the EM solution...'
-         call write_solnVectorMTX(eAll,cUserDef%wFile_EMsoln,cUserDef%esoln_output)
+         call esoln_tags(eAll%nTx)
+         call write_solnVectorMTX(eAll,cUserDef%wFile_EMsoln,cUserDef%esoln_output,etags)
      end if
 
      if (write_EMrhs) then
@@ -573,5 +578,20 @@ program Mod3DMT
 #endif 
       call ModEM_timers_destroy_all()
 
+
+contains
+
+     ! the .esoln header tag of each of n transmitters: where the primary came
+     ! from and its normalization, for those computed with the SFF
+     subroutine esoln_tags(n)
+         integer, intent(in) :: n
+         integer             :: j
+         if (allocated(etags)) deallocate(etags)
+         allocate(etags(max(n,1)))
+         etags = ''
+         do j = 1, n
+             etags(j) = sff_esoln_tag(j)
+         end do
+     end subroutine esoln_tags
 
 end program

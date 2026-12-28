@@ -557,12 +557,49 @@ test with the default SFF and with `&forward_mt SFF = .false.`):
 
 **Step 8: output and the `-E` source path.** `-E` accepts a source `.prm`, which is use (b). Output
 is per (period, mode) via `esoln_output`, with the source and normalization recorded in the header.
-**Tests:**
-- T8.1 `-E` with the `.prm` that `Primary1D` writes for the (a) preset reproduces the Step 5
-  default.
-- T8.2 Mismatched `.prm` files give an error that names the first mismatch.
-- T8.3 The per-mode files concatenate to the single-file output.
-- T8.4 Full regression on both toolchains.
+
+**Implemented (2026-12-27; the decisions are in the notes):**
+- `-E <model> <1D model> <third>`: if the third argument's first line is a global1d source
+  header (`Format: harmonic periods P modes M ...`), the run computes its primary from it
+  (use b; `sff_config` `from_command_line`, `is_source_prm`). Otherwise the third argument is a
+  primary field file, as before.
+- The 1D model with a source is a `.rho` on the grid, a global1d layered `.prm`, or
+  `'average'`. With a field file it must be a ModEM model file: a global1d `.prm` now stops with
+  a message (it used to stop with "End of file").
+- With `-E` and a source, `&primary1d source_convention` and `primary_normalization = 'auto'`
+  apply: `'auto'` takes the convention's own normalization (`primary1d_normalization_name`),
+  and the run report shows what it resolves to.
+- The `.esoln` header's version field records where the field came from (`sff_esoln_tag`):
+  `'SFF preset <norm>'`, `'SFF source <norm>'` or `'SFF field file'`. It stays blank without
+  the SFF. Each split file gets its own transmitter's tag; the single file gets the common tag,
+  or `'mixed'`. The tag is written to both the total field and the primary dump (both writers,
+  ASCII and HDF5).
+- The `-E` usage texts and the "not found" message mention the source `.prm` and `'average'`.
+
+**Tests** (`testing/SFF/unit/run_step8.sh`, with `esoln_blocks.py` and `source_prm_edit.py`;
+the cylinder (U), 3 periods, unless noted):
+- **T8.1** `-E average Primary1D.source.prm` with `source_convention = 'EGBERTKELBERT2012_MODEM'`
+  vs the default `-F`.
+  - gnu: data, total field and primary byte-identical (the tags aside). The halfspace with
+    `.rho` + source is byte-identical too; with the layered `.prm` it agrees to 1.5e-15; with
+    the field file it is byte-identical.
+  - MPI np 3 = serial.
+  - The header tags of the six kinds of run are as specified.
+  - ifx: the primary agrees to 1.4e-15 and the total field and data to the solver tolerance.
+    The written source round-trips exactly; the preset and read paths round differently
+    (notes).
+- **T8.2** Mismatched inputs stop the run with a message that names the problem. Seven
+  cases: a period missing from the source, fewer modes than polarizations, `'average'` with
+  a field file, a `.prm` model with a field file, a layered `.prm` whose interface lies
+  inside a grid layer, a forward key with `-E`, and the Cartesian build.
+- **T8.3** `PER_PERIOD_MODE` and `PER_PERIOD` files concatenate to the single file, byte for
+  byte, for the total field and the primary dump, in serial, under MPI np 3 and with `-E`.
+  Each split file carries its tag, and the data equal the default's.
+- **T8.4** Full regression on both toolchains (`build-step8/reg8.sh`):
+  - B1, B2 and the nest cases (`SFF = .false.`) and B3 (`-E` with a field file) against the
+    baselines;
+  - the Step 3 to 7 suites.
+  - The Step 3 `.esoln` comparison (`compare_fwd1d.py`) now ignores the tag.
 
 ---
 
@@ -594,3 +631,4 @@ the user's approval.
 | 5 follow-ups (rename, `'surface'`) | 2026-12-27 | `3257b294`, `c398cd5e` | gnu, intel | Rename `external_source_file` → `primary_source_file` (`3257b294`, validated alone in a worktree: Step 5 and Step 3 suites pass, gnu). `primary_normalization = 'surface'` (not the default): on the halfspace, the dominant surface E at the centre cell = 1 within 1.4e-16 for 1000 km and 500 km of air, the field in the earth the same for both (1.6e-13), while `'modem'` doubles when the air is halved (ratio 2.000); data equal `'modem'` (halfspace rel 0; cylinder 6.4e-6, the solver tolerance). Step 5 and Step 3 suites pass on both; Step 4 on both | The 1.151 factor explained (README, `Primary1D.f90`): the analytic shell value is 1.1487–1.1474 (4–1000 s) with C = rψ/(rψ)′; the spherical primary matches it to 4 digits, and the Cartesian surface field is 0.3 % below its analytic C/(C + d_air) |
 | 6 (sensitivities and inversion, the default SFF) | 2026-12-27 | `e864c009` | gnu, intel | `run_step6.sh` (gnu, `TC=intel`): all gates pass on both. T6.1 `-A J`: SFF 2.0e-5, off 3.8e-5; `-S`: SFF 1.1e-4, off 7.4e-5. T6.2 `-g` at 1e-10, ratio − 1: SFF −2.7e-4 (dm 0.01), −4.0e-5 (0.001); off −1.6e-4, 5.5e-5 (gnu) / 1.2e-4 (ifx). T6.3 J dm vs F(m0 + dm) − F(m0): off-diagonals 1.8e-3 of max \|dF\|, SFF and off. T6.5 NLCG 5 iterations: rms 92.67 → 5.656 (SFF) and 92.37 → 5.675 (off), the penalty monotone, the primary computed once, the report names each job. T6.6 MPI np=4 = serial (rel 0); ifx vs gnu: one iteration at 1e-10 6.4e-5 (SFF), 2.3e-5 (off), J dm ≤ 1.4e-7. Step 3, 4, 5 suites pass on both; gnu MPI forward byte-identical to serial | No change to the sensitivity code was needed (reviewed). Found: at the default tolerance 1e-7 `-g` is biased by 5 % (SFF or not, Cartesian too), and the NLCG paths of gnu and ifx separate by up to 4.7 % after the first line search (the gradients differ by 5e-4, the line search amplifies it); at 1e-10 both go away. Not run: T6.4 (spherical vs Cartesian J patterns) and the T6.5 inversion of Cartesian-generated data |
 | 7 (MPI: the primary on demand) | 2026-12-27 | `b715336c` | gnu, intel | `run_step7.sh` (gnu, `TC=intel`): all gates pass on both (OpenMPI, Intel MPI). T7.1 MPI np = 2, 3, 5 vs serial: `-F` `.esoln` and `.dat` byte-identical (U; (EK) at np 3); `-M`, `-T` identical. T7.2 each worker computed the primaries of its own tasks, once each (np 5: 2, 2, 1, 1 of 6); the master none, or all with `primary_output = 'modem'` (file identical to serial); 0.03 s per (transmitter, mode). T7.3 `SFF = .false.` np 3 = serial = B2. T7.4 a fill error on one worker stops every rank (18 s), a bad preset at the setup (1 s), nothing left behind (ifx: 23 s, 0 s). ifx vs gnu, `-F` at np 3: 7.5e-6 | Found and fixed the upstream MPI `Jmult` bug (#10, `6c5f3fcf`): MPI `-M` gave J m ≈ 1e-14 |
+| 8 (the `-E` source path, the header tag) | 2026-12-27 | (this commit) | gnu, intel | `run_step8.sh` (gnu, `TC=intel`): all gates pass on both. T8.1 `-E average Primary1D.source.prm` (`source_convention = 'EGBERTKELBERT2012_MODEM'`) vs the default: gnu data, total field and primary byte-identical; halfspace `.rho` + source byte-identical, layered `.prm` + source 1.5e-15, field file byte-identical; MPI np 3 = serial; the tags of six kinds of run as specified. ifx: primary 1.4e-15, total field 1.0e-5, data 2.7e-6 (solver tolerance). T8.2: 7 refusals with their messages. T8.3: `PER_PERIOD_MODE` and `PER_PERIOD` files concatenate to the single file byte for byte (total field, primary dump; serial, MPI np 3, `-E`). ifx vs gnu, `-E` at the cylinder: 7.5e-6. T8.4 (`reg8.sh`): B1, B2, nest cases and B3 identical to the baselines on both; Step 3 to 7 suites pass on both, except one Intel Step 7 MPI run that crashed at exit (see Notes) | ifx rounds the preset and the read source differently by a few ulp; `es24.16` round-trips exactly on both compilers (10^6 values), so the gate on ifx is a tolerance (notes). The Step 3 `.esoln` comparison now ignores the header tag. Found, not from Step 8: on ifx, serial `-S` crashes in the cleanup after writing its output (Step 6 runs too, unnoticed because the suites gate the outputs and not the job's exit), and MPI runs crash at exit now and then (Step 7's `pout_np3` once in 4; an `-A J` in the matrix): to investigate |

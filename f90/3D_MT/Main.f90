@@ -200,9 +200,11 @@ Contains
     ! ---------------------------------------------------------------------
     inquire(FILE=cUserDef%rFile_EMsoln,EXIST=exists)
     if (cUserDef%job==SECONDARY_FIELD) then
-       ! -E job: primary 1D model and E-field come from the positional args.
+       ! -E job: the primary 1D model and E-field (or a source .prm, from
+       ! which the primary is computed) come from the positional args.
        if (.not. exists) then
-          call errStop('SECONDARY_FIELD (-E) requires a primary E-field solution file (rFile_EMsoln)')
+          call errStop('SECONDARY_FIELD (-E) requires a primary E-field solution file or a source '// &
+                       '.prm as its third argument (not found: '//trim(cUserDef%rFile_EMsoln)//')')
        end if
     elseif (exists) then
        ! Non-SFF job with an E-field file present: use it for BCs only.

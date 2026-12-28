@@ -580,7 +580,7 @@ Contains
       end subroutine read_solnVectorMTX
 
 !******************************************************************
-      subroutine write_solnVectorMTX(eAll,cfile,esoln_output)
+      subroutine write_solnVectorMTX(eAll,cfile,esoln_output,tags)
 
       !  open cfile on unit fid, writes out object of
       !   type cvector in standard format (readable by matlab
@@ -607,6 +607,11 @@ Contains
       character(*), intent(in)          :: cfile
       type(solnVectorMTX_t), intent(in)               :: eAll
       character(*), intent(in), optional :: esoln_output
+      !  tags (optional): per transmitter (eAll%solns(j)), the 20-character
+      !  version field of the file header, which no reader uses (blank
+      !  without tags, as before). A split file takes its transmitter's
+      !  tag; the 'ALL' file takes the common tag, or 'mixed' if they differ.
+      character(len=20), intent(in), optional :: tags(:)
 
       !   local variables
       integer           :: j,k,nMode = 2, ios,ig,cdot
@@ -639,6 +644,7 @@ Contains
               ! write the ACTUAL number of polarizations into the header (was
               ! hardcoded nMode=2). SFF may carry N>=1; MT is unchanged (nPol=2).
               nMode = eAll%solns(1)%nPol
+              version = header_tag(0)
               call FileWriteInit(version,fn_output,ioE,eAll%solns(1)%grid,eAll%nTX,nMode,ios)
               do j = 1,eAll%nTx
                  do k = 1,eAll%solns(j)%nPol
@@ -655,6 +661,7 @@ Contains
                  fn_output = tag_esoln_file(cfile,j,0)
                  write(*,*) 'E-fields written to ',trim(fn_output)
                  nMode = eAll%solns(j)%nPol
+                 version = header_tag(j)
                  call FileWriteInit(version,fn_output,ioE,eAll%solns(j)%grid,1,nMode,ios)
                  do k = 1,eAll%solns(j)%nPol
                     omega = txDict(eAll%solns(j)%tx)%omega
@@ -668,6 +675,7 @@ Contains
                  do k = 1,eAll%solns(j)%nPol
                     fn_output = tag_esoln_file(cfile,j,k)
                     write(*,*) 'E-fields written to ',trim(fn_output)
+                    version = header_tag(j)
                     call FileWriteInit(version,fn_output,ioE,eAll%solns(j)%grid,1,1,ios)
                     omega = txDict(eAll%solns(j)%tx)%omega
                     call EfileWrite(ioE, omega, j, k, eAll%solns(j)%Pol_name(k), eAll%solns(j)%pol(k))
@@ -681,13 +689,36 @@ Contains
 
           end select
 
+      contains
+
+        ! the header tag of transmitter j (0: of the whole file)
+        function header_tag(j) result(t)
+          integer, intent(in) :: j
+          character(len=20)   :: t
+          integer             :: i
+          t = ''
+          if (.not. present(tags)) return
+          if (j > 0) then
+             if (j <= size(tags)) t = tags(j)
+             return
+          end if
+          if (size(tags) < eAll%nTx .or. eAll%nTx < 1) return
+          t = tags(1)
+          do i = 2, eAll%nTx
+             if (tags(i) /= t) then
+                t = 'mixed'
+                return
+             end if
+          end do
+        end function header_tag
+
       end subroutine write_solnVectorMTX
 
       !**********************************************************************
       ! Inserts a '.perN' (imode==0) or '.perN.modeM' (imode>0) tag into cfile,
       ! before the file's own extension (text after the LAST '.') if it has
-      ! one, else appended at the end. N/M are written with no leading zeros
-      ! or fixed width (i0), so the tag is unambiguous for any magnitude.
+      ! one, else appended at the end. N/M are zero-padded to at least 2
+      ! digits ('.per03.mode01'; see below).
       function tag_esoln_file(cfile,iper,imode) result(tagged)
         character(*), intent(in) :: cfile
         integer, intent(in)      :: iper, imode
