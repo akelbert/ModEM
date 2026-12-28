@@ -12,6 +12,7 @@ option(FG "Build the Fine-Grained ModEM Version - (Only compatiable with SP2)" O
 option(USE_C_TIMERS "Use the C timers in ModEM_timers" OFF)
 option(BUILD_SPHERICAL "Specify whether to build Spherical Coordinate version of ModEM" OFF)
 option(MODEM_MEMORY "Compile the ModEM Memory utilitie and C memory routines" OFF)
+option(MF_GENERIC "MF: build the generic (grid-elements) forward operator, FWD_CtC, also in Cartesian coordinates" OFF)
 
 set(FORWARD_FORMULATION "SP2" CACHE STRING "Set the forward formulation: < MF | SP | SP2 >")
 set(MODEM_BUILD_DIMS "3D" CACHE STRING "Specify whether to build either the 2D or 3D versino of ModEM < 2D | 3D >")
@@ -103,6 +104,16 @@ if (BUILD_SPHERICAL)
                         "with -DBUILD_SPHERICAL=ON, or build MF without -DBUILD_SPHERICAL.")
     endif()
     add_compile_definitions(BUILD_SPHERICAL)
+endif()
+
+# The MF forward operator: the Cartesian one (FWD/modelOperator3D.f90 with
+# sg_diff_oper.f90), or the generic one in grid elements (FWD_CtC/modelOperator3D.f90
+# with sg_diff_oper_generic.f90). Spherical MF always uses the generic one;
+# Cartesian MF with -DMF_GENERIC=ON, for validation and comparison.
+set(MF_USE_GENERIC OFF)
+if (FORWARD_FORMULATION STREQUAL "MF" AND (BUILD_SPHERICAL OR MF_GENERIC))
+    set(MF_USE_GENERIC ON)
+    message(STATUS "MF: the generic forward operator in grid elements (FWD_CtC)")
 endif()
 
 if (BUILD_MPI)

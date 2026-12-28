@@ -6,6 +6,8 @@ rem   configs: cart sph sph-dbg cart-mpi sph-mpi
 rem Each config builds into <build root>\intel-<config>\ .
 rem FORM=MF/SP/SP2 (environment; default SP2) picks the forward formulation; MF and SP
 rem build into <build root>\intel-<mf/sp>-<config>\ (Mod3DMT_MF.exe, Mod3DMT_SP.exe, ...).
+rem FORM=MFG is MF with the generic operator in grid elements (-DMF_GENERIC=ON), into
+rem <build root>\intel-mfg-<config>\ (spherical MF uses it always).
 rem Requires Intel oneAPI (setvars.bat) and Visual Studio 2022 (bundled CMake + Ninja).
 setlocal
 rem Environment: MSVC linker (vcvars64), then the ifx and Intel MPI component scripts.
@@ -28,12 +30,15 @@ if not defined FORM set "FORM=SP2"
 set "FTAG="
 if /i "%FORM%"=="MF" set "FTAG=mf-"
 if /i "%FORM%"=="SP" set "FTAG=sp-"
+set "FFORM=%FORM%"
+set "GEN="
+if /i "%FORM%"=="MFG" (set "FTAG=mfg-" & set "FFORM=MF" & set "GEN=-DMF_GENERIC=ON")
 
 :loop
 if "%~1"=="" goto :done
 set "CFG=%~1"
 set "B=%ROOT%\intel-%FTAG%%CFG%"
-set "COMMON=-G Ninja -DFORWARD_FORMULATION=%FORM% -DMODEM_BUILD_DIMS=3D -DBUILD_GPU=OFF -DBUILD_HDF5=OFF -DCMAKE_Fortran_COMPILER=ifx"
+set "COMMON=-G Ninja -DFORWARD_FORMULATION=%FFORM% %GEN% -DMODEM_BUILD_DIMS=3D -DBUILD_GPU=OFF -DBUILD_HDF5=OFF -DCMAKE_Fortran_COMPILER=ifx"
 if "%CFG%"=="cart"     set "OPTS=-DCMAKE_BUILD_TYPE=Release -DBUILD_MPI=OFF"
 if "%CFG%"=="sph"      set "OPTS=-DCMAKE_BUILD_TYPE=Release -DBUILD_MPI=OFF -DBUILD_SPHERICAL=ON -DFORCE_SPHERICAL=ON"
 if "%CFG%"=="sph-dbg"  set "OPTS=-DCMAKE_BUILD_TYPE=Debug -DBUILD_MPI=OFF -DBUILD_SPHERICAL=ON -DFORCE_SPHERICAL=ON -DCMAKE_Fortran_FLAGS_DEBUG="/Od /Zi /check:all /fpe:0 /traceback""

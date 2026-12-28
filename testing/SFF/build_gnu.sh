@@ -7,6 +7,8 @@
 # ModEM's own name (Mod3DMT_SP2 / Mod3DMT_SP2_SPH).
 # FORM=MF|SP|SP2 (default SP2) picks the forward formulation; MF and SP build
 # into <build root>/gnu-<mf|sp>-<config>/ (Mod3DMT_MF, Mod3DMT_SP, ...).
+# FORM=MFG is MF with the generic operator in grid elements (-DMF_GENERIC=ON), into
+# <build root>/gnu-mfg-<config>/ (spherical MF uses it always).
 #
 # Example (from Windows):  wsl bash testing/SFF/build_gnu.sh . build-test cart sph
 set -e
@@ -15,11 +17,13 @@ CONFIGS=${@:-cart sph}
 mkdir -p "$ROOT"; ROOT=$(cd "$ROOT" && pwd)
 NPROC=$(nproc)
 FORM=${FORM:-SP2}
-case $FORM in MF|SP|SP2) ;; *) echo "FORM must be MF, SP or SP2"; exit 2 ;; esac
+case $FORM in MF|SP|SP2|MFG) ;; *) echo "FORM must be MF, SP, SP2 or MFG"; exit 2 ;; esac
+FFORM=$FORM; GEN=""
+if [ "$FORM" = MFG ]; then FFORM=MF; GEN="-DMF_GENERIC=ON"; fi
 
 for cfg in $CONFIGS; do
     if [ "$FORM" = SP2 ]; then B="$ROOT/gnu-$cfg"; else B="$ROOT/gnu-$(echo $FORM | tr A-Z a-z)-$cfg"; fi
-    COMMON="-DFORWARD_FORMULATION=$FORM -DMODEM_BUILD_DIMS=3D -DBUILD_GPU=OFF -DBUILD_HDF5=OFF"
+    COMMON="-DFORWARD_FORMULATION=$FFORM $GEN -DMODEM_BUILD_DIMS=3D -DBUILD_GPU=OFF -DBUILD_HDF5=OFF"
     case $cfg in
         cart)     OPTS="-DCMAKE_BUILD_TYPE=Release -DBUILD_MPI=OFF -DCMAKE_Fortran_COMPILER=gfortran" ;;
         sph)      OPTS="-DCMAKE_BUILD_TYPE=Release -DBUILD_MPI=OFF -DBUILD_SPHERICAL=ON -DFORCE_SPHERICAL=ON -DCMAKE_Fortran_COMPILER=gfortran" ;;

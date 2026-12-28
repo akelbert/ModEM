@@ -19,7 +19,12 @@ target_sources(${MODEM_EXE}
 if (FORWARD_FORMULATION STREQUAL MF)
     target_sources(${MODEM_EXE}
         PRIVATE EMsolve3D.f90
-        PRIVATE modelOperator3D.f90
         PRIVATE solver.f90
     )
+    # the generic operator is FWD_CtC/modelOperator3D.f90 (same module name)
+    if (NOT MF_USE_GENERIC)
+        target_sources(${MODEM_EXE}
+            PRIVATE modelOperator3D.f90
+        )
+    endif()
 endif()
