@@ -34,6 +34,8 @@ To carry a fix over:
 | 11 | MPI, boundary values from a file: the workers unpack yZMax into xZMax | `481aec7f` | pure | present |
 | 12 | MPI, boundary values from a file: a worker's solve starts from its previous task's solution | `481aec7f` | pure | present |
 | 13 | `deall_sensMatrix` loops over `dm` with unset bounds: ifx crashes in the cleanup of `-S` | `48422788` | pure | present |
+| 14 | MF: an interior source on the boundary edges stalls the solver (an SFF anomaly that reaches the boundary) | `051a0510` | pure | present |
+| 15 | MF `BICG`: a solve that never improves on its start returns x = 0, and reads `rerr(0)` | `c70f9344` | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 
@@ -217,6 +219,41 @@ To carry a fix over:
 - **Fix:** take the bounds from `sens%v(i)%nComp` and `sens%v(i)%nSite`.
 - **Checks:** the ifx `/check:all` build runs `-S` to the end, and the release `-S` no longer
   crashes. The `-S` outputs are unchanged.
+
+### 14. MF: an interior source on the boundary edges stalls the solver
+
+- **File:** `f90/3D_MT/FWD/EMsolve3D.f90` (`FWDSolve3D`).
+- **Bug:** the MF system is reduced to the interior edges (the boundary values are the
+  boundary conditions), but its right-hand side took the interior source `bRHS%s` on all the
+  edges, boundary edges included. `MultA_N` never produces anything on the boundary edges, so
+  the solver cannot reduce the residual below |b_B| / |b|. BICG stalls there, every divergence
+  correction restarts it, and the solve runs to the iteration limit and returns wrong fields.
+  SP and SP2 use the interior edges only (`s(EDGEi)`).
+- **Who is affected:** MF solves whose source is nonzero on the boundary edges: the secondary
+  field formulation when the conductivity anomaly reaches the model boundary (on this branch,
+  spherical MF on the cylinder + quarter-space model: 4560 iterations, data wrong by up to
+  100 %; upstream, SFF/CSEM with such a model). Sources at data sites (the sensitivity and
+  adjoint solves) are interior and not affected.
+- **Fix:** zero the source on the boundary edges (`setBC` with the zero `tempBC`), in the
+  forward and the adjoint branch.
+- **Checks:** spherical MF with the SFF on the cylinder: 932 iterations, and MF vs SP2 6e-6 (SP
+  vs SP2 5e-6). Cartesian MF `-F` on the cylinder: data and `.esoln` byte-identical, same
+  iterations and memory.
+
+### 15. MF `BICG` returns x = 0 when no iteration improves on the start
+
+- **File:** `f90/3D_MT/FWD/solver.f90` (`BICG`).
+- **Bug:** BICG returns its best iterate `xmin` when it does not converge, but `xmin` was only
+  set when an iteration reduced the residual below the starting one. If none did (a stalled
+  restart, or a breakdown exit in the first iteration), it returned `xmin` as created, a zero
+  vector, which threw away the starting guess, and it reported `rerr(imin)` with `imin = 0`,
+  out of bounds (garbage such as 1.7e-321 in the log). SP's and SP2's solvers set `xmin = x`
+  before the loop.
+- **Who is affected:** MF BICG solves that stall or break down at once. Found with #14, where
+  every second BICG call returned zero and the solve cycled.
+- **Fix:** `xmin = x` before the loop; report the smallest residual as `rnormin/bnorm`.
+- **Checks:** whenever an iteration improves (`imin` >= 1), `rnormin/bnorm` equals `rerr(imin)`
+  exactly: Cartesian MF `-F` on the cylinder is byte-identical, same iterations and memory.
 
 ## ModEM-global1d (`upstream/global1d`) and ModEM-global
 
