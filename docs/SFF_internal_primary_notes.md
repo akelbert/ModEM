@@ -370,6 +370,16 @@ rely on. They are committed so that people and Claude read the same notes.
   later.** For now CMake warns and the executable stops at startup with a message
   (`1e5646d1`). In progress since 2026-12-28: `docs/MF_spherical_report_and_plan.md`, the
   generic operator `FWD_CtC/modelOperator3D.f90` with `sg_diff_oper_generic.f90`.
+- **`-A O`, the operator test inside ModEM: tabled (user, 2026-12-28), to do later.**
+  Upstream parses `-A O model.rho data.dat [fwd.ctrl]` and lists it in the help, but
+  `Mod3DMT.f90` has no case for it ("not yet implemented"). Plan: `Otest(sigma0, allData)`
+  in `SENS/SymmetryTest.f90`, set up through `initSolver` at the data's first period; the
+  checks of `testing/MF/t_diffop.f90` (Curl, Grad, Div adjoints; Div Curl = Curl Grad = 0)
+  and `t_mfop.f90` (V_E A symmetric, the adjoints of `MultA_N`, `M1solve`, `M2solve`,
+  `AdjtBC` vs A_IB, `DivCgrad` symmetric, definite, = V_N DivC Grad), fixed seed, PASS/FAIL
+  lines; MF only (`SP_FORM`: stop with a message); the master only under MPI; an `O` test in
+  `run_adjoint_matrix.sh` (`adj_parse.py`), tol 1e-10. About 300 lines, mostly moved from the
+  two test programs; keep `t_mfop` for the fused-vs-generic comparison of two builds.
 - **The speed of the generic MF operator: tabled (user, 2026-12-28), to revisit once spherical
   MF runs correctly.** In Cartesian coordinates it takes 1.8 times the wall time of the fused
   Cartesian module (81 vs 45 s, gnu, cylinder `-F`), at 5 MB less peak memory. The gprof
