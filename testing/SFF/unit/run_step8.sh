@@ -43,7 +43,10 @@ D=$T/data
 PY=$(command -v python3 || command -v python)
 EB="$HERE/esoln_blocks.py"
 NFAIL=0
-gate() { if "$@"; then :; else NFAIL=$((NFAIL+1)); fi; }
+# a failed job is counted from $JOBFAIL at the end: jobs often run in the background
+# (gate job ... &), where an NFAIL increment would be lost in the subshell
+gate() { if "$@"; then :; elif [ "$1" != job ]; then NFAIL=$((NFAIL+1)); fi; }
+JOBFAIL=$S/jobs_failed.txt; : > "$JOBFAIL"
 mask() { sed 's/\[20[0-9][0-9]-[0-9-]*\]//g' "$1"; }
 logjoin() { sed ':a;N;$!ba;s/\n //g' "$1"; }   # ifx wraps long lines at 80 columns
 mpi() {
@@ -79,7 +82,9 @@ job() {  # job <name> <namelist|-> <launcher...>: in $S/<name>, the inputs (and 
     if ( cd "$W" && "$@" > run.log 2>&1 ); then
         echo "[$n] ok in $(( $(date +%s) - t0 )) s"; return 0
     else
-        echo "[$n] FAILED (see $W/run.log)"; return 1
+        echo "[$n] FAILED (see $W/run.log)"
+        [ -n "$EXPECT_STOP" ] || echo "$n" >> "$JOBFAIL"   # (stops: the failure is the test)
+        return 1
     fi
 }
 declare -A EXTRA
@@ -163,7 +168,7 @@ gate "$PY" "$EB" tag off/out.esoln ""
 echo "##### T8.2 mismatched inputs stop the run"
 stops() {  # stops <name> <expected message> <namelist|-> <launcher...>
     local n=$1 msg=$2 nl=$3; shift 3
-    if job "$n" "$nl" "$@" > /dev/null; then echo "FAIL  $n: ran to the end, but should stop"; NFAIL=$((NFAIL+1))
+    if EXPECT_STOP=1 job "$n" "$nl" "$@" > /dev/null; then echo "FAIL  $n: ran to the end, but should stop"; NFAIL=$((NFAIL+1))
     elif logjoin "$n/run.log" | grep -qF -- "$msg"; then echo "PASS  $n: stops: ...$msg..."
     else echo "FAIL  $n: stopped without: $msg"; grep -i "error" "$n/run.log" | head -3; NFAIL=$((NFAIL+1)); fi
 }
@@ -206,4 +211,7 @@ if [ "$TC" = intel ] && [ -d "$B/step8" ]; then
 fi
 
 echo
+NJOB=$(wc -l < "$JOBFAIL")
+if [ "$NJOB" -gt 0 ]; then echo "FAIL  $NJOB job(s) did not run to the end: $(tr '
+' ' ' < "$JOBFAIL")"; NFAIL=$((NFAIL+NJOB)); fi
 if [ $NFAIL -eq 0 ]; then echo "run_step8 ($TC): all gates passed"; else echo "run_step8 ($TC): $NFAIL gate(s) FAILED"; exit 1; fi

@@ -375,13 +375,17 @@ rely on. They are committed so that people and Claude read the same notes.
   SP2, so Jmult (MF's linearized forward problem) is the outlier. The matrix records it as
   KNOWN. To investigate (`docs/adjoint_gradient_test_report.md` §4).
 - **ifx: crashes at the end of a run (found 2026-12-27, not from Step 8).**
-  - Serial `-S` (Step 6 `sens_on`, `sens_off`) stops with an access violation in the cleanup,
-    after it has written all its output. The suites gate the outputs and not the job's exit
-    status, so this went unnoticed.
-  - MPI runs sometimes crash the same way after the run report: Step 7's `pout_np3` once in 4,
-    and one MPI `-A J` in the matrix.
-  - gnu shows neither. To investigate with a traceback build; then make the suites gate the
-    exit status.
+  - **Serial `-S`: fixed (upstream #13, `48422788`).** It crashed in the cleanup:
+    `deall_sensMatrix` looped over `dm` with unset bounds. It went unnoticed because Steps 6 to 8
+    ran their jobs in the background (`gate job ... &`), where a failed job was not
+    counted. They now count failed jobs from a file.
+  - **MPI, still open.** A run crashes now and then with an access violation after
+    `MPI_Finalize` and the run report, once all its output is written: Step 7's `pout_np3`
+    once, and one MPI `-A J` in the matrix. Both times many MPI jobs were running at once.
+    It did not come back in 14 runs: 3 alone, 8 with four at a time, and 3 with the
+    `/check:all` MPI build, which reported nothing. gnu never shows it. If it returns, look at
+    the process exit after `MPI_Finalize` (Intel MPI's teardown, the runtime's
+    finalization).
 
 ---
 

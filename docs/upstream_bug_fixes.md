@@ -33,7 +33,7 @@ To carry a fix over:
 | 10 | MPI `-M` (and MPI `-A J`): J m is linearized about the wrong field, so it is ~0 | `6c5f3fcf` | pure | `develop` only |
 | 11 | MPI, boundary values from a file: the workers unpack yZMax into xZMax | `481aec7f` | pure | present |
 | 12 | MPI, boundary values from a file: a worker's solve starts from its previous task's solution | `481aec7f` | pure | present |
-| 13 | `deall_sensMatrix` loops over `dm` with unset bounds: ifx crashes in the cleanup of `-S` | `SENSDEALL_FIX` | pure | present |
+| 13 | `deall_sensMatrix` loops over `dm` with unset bounds: ifx crashes in the cleanup of `-S` | `48422788` | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 

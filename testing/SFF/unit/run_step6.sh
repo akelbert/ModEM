@@ -42,7 +42,10 @@ MPI_SPH=$B/gnu-sph-mpi/Mod3DMT_SP2_SPH
 D=$T/data
 PY=$(command -v python3 || command -v python)
 NFAIL=0
-gate() { if "$@"; then :; else NFAIL=$((NFAIL+1)); fi; }
+# a failed job is counted from $JOBFAIL at the end: jobs often run in the background
+# (gate job ... &), where an NFAIL increment would be lost in the subshell
+gate() { if "$@"; then :; elif [ "$1" != job ]; then NFAIL=$((NFAIL+1)); fi; }
+JOBFAIL=$S/jobs_failed.txt; : > "$JOBFAIL"
 logjoin() { sed ':a;N;$!ba;s/\n //g' "$1"; }   # ifx wraps long lines at 80 columns
 
 echo "##### inputs"
@@ -81,7 +84,9 @@ job() {  # job <name> <on|off> <exe> <args...>: in $S/<name>, the inputs copied
     if ( cd "$W" && "$x" "$@" > run.log 2>&1 ); then
         echo "[$n] ok in $(( $(date +%s) - t0 )) s"; return 0
     else
-        echo "[$n] FAILED (see $W/run.log)"; return 1
+        echo "[$n] FAILED (see $W/run.log)"
+        [ -n "$EXPECT_STOP" ] || echo "$n" >> "$JOBFAIL"   # (stops: the failure is the test)
+        return 1
     fi
 }
 chk() {  # chk <run> <text>
@@ -188,4 +193,7 @@ if [ "$TC" = intel ] && [ -d "$B/step6" ]; then
 fi
 
 echo
+NJOB=$(wc -l < "$JOBFAIL")
+if [ "$NJOB" -gt 0 ]; then echo "FAIL  $NJOB job(s) did not run to the end: $(tr '
+' ' ' < "$JOBFAIL")"; NFAIL=$((NFAIL+NJOB)); fi
 if [ $NFAIL -eq 0 ]; then echo "run_step6 ($TC): all gates passed"; else echo "run_step6 ($TC): $NFAIL gate(s) FAILED"; exit 1; fi
