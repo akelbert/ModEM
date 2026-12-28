@@ -368,7 +368,17 @@ rely on. They are committed so that people and Claude read the same notes.
 - Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.
 - **The MF forward formulation in spherical coordinates (user, 2026-12-27): make it work,
   later.** For now CMake warns and the executable stops at startup with a message
-  (`1e5646d1`).
+  (`1e5646d1`). In progress since 2026-12-28: `docs/MF_spherical_report_and_plan.md`, the
+  generic operator `FWD_CtC/modelOperator3D.f90` with `sg_diff_oper_generic.f90`.
+- **The speed of the generic MF operator: tabled (user, 2026-12-28), to revisit once spherical
+  MF runs correctly.** In Cartesian coordinates it takes 1.8 times the wall time of the fused
+  Cartesian module (81 vs 45 s, gnu, cylinder `-F`), at 5 MB less peak memory. The gprof
+  profile splits the extra time about evenly between the two `Curl`s of `Maxwell`, the D-ILU
+  sweeps (couplings computed on the fly) and the divergence correction (`Div`: several
+  divisions per node). Options, in the order proposed: (1) memory-neutral restructuring
+  (branch-free couplings, one flux per edge per line in `Div`); (2) 2D coefficient arrays from
+  the separable elements (negligible memory); (3) stored reciprocals (8–16 bytes per edge, not
+  recommended). Report §4.5, and the commit messages of `24550336` and `cbb554f8`.
 - **MF `-A J` on the Cartesian cylinder: 0.3 % asymmetry, inherited from `main`
   (2026-12-27).** d^T J m = 1.29200e7 vs m^T J^T d = 1.28815e7. The asymmetry stays at
   tolerance 1e-10, and a `main` build gives the same digits. The J^T side agrees with SP and
