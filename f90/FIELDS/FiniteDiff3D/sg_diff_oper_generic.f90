@@ -262,23 +262,23 @@ Contains
           enddo
        enddo
 
-       !  Hy
+       !  Hy (the loops run over the first index innermost, for all components)
        do iz = 1,Nz
-          do ix = 1,Nx
-             V2%y(ix,:,iz) = &
-                  ( l_E%x(ix,:,iz+1)*V1%x(ix,:,iz+1) - l_E%x(ix,:,iz)*V1%x(ix,:,iz) &
-                  - l_E%z(ix+1,:,iz)*V1%z(ix+1,:,iz) + l_E%z(ix,:,iz)*V1%z(ix,:,iz) ) &
-                  / S_F%y(ix,:,iz)
+          do iy = 1,Ny+1
+             V2%y(:,iy,iz) = &
+                  ( l_E%x(:,iy,iz+1)*V1%x(:,iy,iz+1) - l_E%x(:,iy,iz)*V1%x(:,iy,iz) &
+                  - l_E%z(2:Nx+1,iy,iz)*V1%z(2:Nx+1,iy,iz) + l_E%z(1:Nx,iy,iz)*V1%z(1:Nx,iy,iz) ) &
+                  / S_F%y(:,iy,iz)
           enddo
        enddo
 
        !  Hz
-       do iy = 1,Ny
-          do ix = 1,Nx
-             V2%z(ix,iy,:) = &
-                  ( l_E%y(ix+1,iy,:)*V1%y(ix+1,iy,:) - l_E%y(ix,iy,:)*V1%y(ix,iy,:) &
-                  - l_E%x(ix,iy+1,:)*V1%x(ix,iy+1,:) + l_E%x(ix,iy,:)*V1%x(ix,iy,:) ) &
-                  / S_F%z(ix,iy,:)
+       do iz = 1,Nz+1
+          do iy = 1,Ny
+             V2%z(:,iy,iz) = &
+                  ( l_E%y(2:Nx+1,iy,iz)*V1%y(2:Nx+1,iy,iz) - l_E%y(1:Nx,iy,iz)*V1%y(1:Nx,iy,iz) &
+                  - l_E%x(:,iy+1,iz)*V1%x(:,iy+1,iz) + l_E%x(:,iy,iz)*V1%x(:,iy,iz) ) &
+                  / S_F%z(:,iy,iz)
           enddo
        enddo
 
@@ -301,21 +301,21 @@ Contains
 
        !  Ey
        do iz = 2,Nz
-          do ix = 2,Nx
-             V2%y(ix,:,iz) = &
-                  ( l_F%x(ix,:,iz)*V1%x(ix,:,iz) - l_F%x(ix,:,iz-1)*V1%x(ix,:,iz-1) &
-                  - l_F%z(ix,:,iz)*V1%z(ix,:,iz) + l_F%z(ix-1,:,iz)*V1%z(ix-1,:,iz) ) &
-                  * l_E%y(ix,:,iz) / V_E%y(ix,:,iz)
+          do iy = 1,Ny
+             V2%y(2:Nx,iy,iz) = &
+                  ( l_F%x(2:Nx,iy,iz)*V1%x(2:Nx,iy,iz) - l_F%x(2:Nx,iy,iz-1)*V1%x(2:Nx,iy,iz-1) &
+                  - l_F%z(2:Nx,iy,iz)*V1%z(2:Nx,iy,iz) + l_F%z(1:Nx-1,iy,iz)*V1%z(1:Nx-1,iy,iz) ) &
+                  * l_E%y(2:Nx,iy,iz) / V_E%y(2:Nx,iy,iz)
           enddo
        enddo
 
        !  Ez
-       do iy = 2,Ny
-          do ix = 2,Nx
-             V2%z(ix,iy,:) = &
-                  ( l_F%y(ix,iy,:)*V1%y(ix,iy,:) - l_F%y(ix-1,iy,:)*V1%y(ix-1,iy,:) &
-                  - l_F%x(ix,iy,:)*V1%x(ix,iy,:) + l_F%x(ix,iy-1,:)*V1%x(ix,iy-1,:) ) &
-                  * l_E%z(ix,iy,:) / V_E%z(ix,iy,:)
+       do iz = 1,Nz
+          do iy = 2,Ny
+             V2%z(2:Nx,iy,iz) = &
+                  ( l_F%y(2:Nx,iy,iz)*V1%y(2:Nx,iy,iz) - l_F%y(1:Nx-1,iy,iz)*V1%y(1:Nx-1,iy,iz) &
+                  - l_F%x(2:Nx,iy,iz)*V1%x(2:Nx,iy,iz) + l_F%x(2:Nx,iy-1,iz)*V1%x(2:Nx,iy-1,iz) ) &
+                  * l_E%z(2:Nx,iy,iz) / V_E%z(2:Nx,iy,iz)
           enddo
        enddo
 
