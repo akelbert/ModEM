@@ -398,3 +398,31 @@ and is pushed after your approval.
 | S_E = V_E / l_E is not exact for some element | M1 adjoint test | `EdgeVolume` computes V_E as this product in both `GridCalc` and `GridCalcS`; otherwise store S_E (8 bytes per edge) |
 | Mode 2 convergence still poor | M4 iteration counts | compare with SP; check `DivCgrad` with `-A O` |
 | The MF `-A J` asymmetry | M5 | KNOWN, as in Cartesian; separate investigation |
+
+## 8. Status (2026-12-28): spherical MF is active
+
+| Step | Commit | Result |
+|---|---|---|
+| M1 the generic `sg_diff_oper` | `cf7ced9a`, `cbb554f8` | `sg_diff_oper_generic.f90` (the corrected `_new`), selected by CMake for the generic MF only; the Cartesian `sg_diff_oper.f90` is unchanged. `testing/MF/t_diffop.f90`: the adjoint identities ~1e-14, Div Curl = Curl Grad = 0 ~3e-16, Cartesian equality to round-off (`Grad` exact); gnu and ifx |
+| M2 the generic module | `24550336` | `FWD_CtC/modelOperator3D.f90`; `-DMF_GENERIC=ON` builds it for Cartesian MF (off by default; spherical MF always uses it). Cartesian `-F`, cylinder: data identical at 1e-10, E 6e-8 to 8e-8; iterations within 2 %; peak memory 5 MB lower; wall time 1.8× (tabled, §4.5 and the SFF notes) |
+| M3 the operator test | `2f2d2de9` | `testing/MF/t_mfop.f90` instead of `-A O` (tabled; plan in the SFF notes): V_E A symmetric, the adjoints of `MultA_N`, `M1solve`, `M2solve`, `AdjtBC` vs A_IB, `DivCgrad` symmetric, definite and V_N DivC Grad: all ≤ 5e-14 (gnu, ifx; fused and generic Cartesian, generic spherical). Fused vs generic Cartesian operator outputs: ≤ 1.4e-13 |
+| M4 spherical MF vs SP and SP2 | `76abdf23` (scripts) | `testing/MF/run_sph_validation.sh`: halfspace and cylinder, U and E primaries, SFF on and off, serial and MPI np 3: **PASS, 16/16 gates on gnu and on ifx**. MF vs SP2 ≤ 6e-5, phase ≤ 0.002° (SP vs SP2 alike); MPI = serial exactly; halfspaces vs analytic the same as SP2's. Iterations between SP2's and SP's (cylinder, SFF on: SP2 645, MF 932, SP 959) |
+| M4 the SFF exact cases | the activation commit | `testing/MF/run_sph_exact.sh`: layered models with the matching 1D primary (`primary_model = 'file'`), U and E grids with the MT preset, and a 3-mode arbitrary source (`primary_source_file`): MF = SP2 to round-off of each field's scale (gnu ≤ 3e-17, ifx ≤ 1.1e-16). MF takes 1.7–2.0× SP2's iterations here (the secondary is tiny: the edge averaging of the layers) |
+| M5 the `-A`/`-g` matrix | | MF, both toolchains, serial and MPI: 54 PASS, 6 INFO, 0 FAIL each; `-A J` ≤ 4.5e-6 (`docs/adjoint_gradient_test_report.md`, update of 2026-12-28) |
+| M6 memory and speed | | Cartesian measured (M2); speed work tabled |
+| M7 documentation | | this section; the SFF notes; the adjoint report |
+
+Two pre-existing MF bugs, shared with Cartesian MF and present upstream, were found by the
+validation and fixed (`docs/upstream_bug_fixes.md`):
+- **#14, `051a0510`:** the MF right-hand side kept the interior source on the boundary edges,
+  which the reduced system cannot match. With the SFF on the cylinder (whose anomaly reaches
+  the boundary), BICG stalled at |b_B|/|b| = 0.129 and the solve cycled to the iteration
+  limit (4560 iterations, data wrong by up to 100 %). The same bug was the 0.3 % MF `-A J`
+  asymmetry (risk table, §7): the `Jmult` source is nonzero on the boundary edges whenever dm
+  reaches the boundary. Cartesian `-F` is byte-identical.
+- **#15, `ec6bb908`:** `BICG` returned x = 0 (and read `rerr(0)`) when no iteration improved on
+  its start, which is what made the stalled solve cycle instead of merely stalling.
+
+Activated in the commit after this section: the runtime refusal in `Main.f90` and the CMake
+warning are removed; `run_adjoint_matrix.sh` runs MF in spherical coordinates and gates MF
+`-A J` like every other test.

@@ -21,9 +21,9 @@
 #   -g    halfspace    f(m0+dm) - f(m0) = df/dm dm, dm = 0.01, solver tolerance 1e-10 (tol 1e-3);
 #                      and at the default 1e-7 (informational: a known bias of a few %)
 #   MPI vs serial: the same numbers within 1e-8 (-g at 1e-10: 1e-6)
-# MF with spherical coordinates is refused (it does not work yet): that is checked instead.
-# MF -A J fails on the Cartesian cylinder (0.3 %, also at 1e-10 and on main): recorded as
-# KNOWN, not counted as a failure; any other MF J outcome is gated as usual.
+# MF in spherical coordinates uses the generic operator (FWD_CtC/modelOperator3D.f90).
+# MF -A J used to fail on the Cartesian cylinder (0.3 %, also on main): the Jmult source on the
+# boundary edges, fixed in 051a0510 (docs/upstream_bug_fixes.md #14). It is gated as usual.
 # Results: <buildroot>/adjmat[-intel]/results.tsv, one line per test.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -61,11 +61,6 @@ exe() {  # exe <form> <cart|sph> [mpi]: the executable path
 st() { printf '%s				%s' "$1" "$2"; }   # st <status> <note>: a result line without numbers
 record() {  # record <form> <config> <mode> <test> <parser output line>
     local line=$5
-    # MF's J and J^T disagree by 0.3 % on the Cartesian cylinder, at any solver tolerance,
-    # and identically on main: a known upstream issue (docs/adjoint_gradient_test_report.md)
-    if [ "$1 $4" = "MF J" ] && [ "$3" != mpi_vs_ser ] && [ "$(cut -f1 <<< "$line")" = FAIL ]; then
-        line="KNOWN${line#FAIL} (MF Jmult: inherited from main, see the report)"
-    fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$TC" "$1" "$2" "$3" "$4" "$line" >> "$R"
     printf '%-4s %-4s %-8s %-6s %-12s %s\n' "$(cut -f1 <<< "$line")" "$1" "$2" "$3" "$4" "$(cut -f2- <<< "$line" | tr '\t' ' ')"
 }
@@ -108,9 +103,6 @@ job() {  # job <dir> <launcher...>: in <dir>, logs to <name>.log, returns the ex
     done
     return $rc
 }
-mf_refused() {  # mf_refused <dir> <log name>: the MF spherical build stops with its message
-    sed ':a;N;$!ba;s/\n //g' "$1/$2.log" | grep -q "matrix-free forward formulation (MF) in spherical coordinates"
-}
 prep() {  # prep <form> <cart|sph> <on|off|cart>: the random inputs, made once (serially) so
           # that the serial and MPI runs use the same ones
     local f=$1 c=$2 v=$3
@@ -135,15 +127,6 @@ config() {  # config <form> <cart|sph> <on|off|cart> <ser|mpi>: one full set of 
     if [ "$mode" = mpi ]; then X=$(exe $f $c mpi); L=(mpi "$NP" "$X"); else X=$(exe $f $c); L=("$X"); fi
     [ -f "$X" ] || { record $f ${c}_$v $mode build "$(st FAIL "no executable $X")"; return; }
     local m=cyl_$c.rho dm=dm_cyl_$c.rho d=syn_$c.dat
-    if [ "$f" = MF ] && [ "$c" = sph ]; then
-        job "$W" F "${L[@]}" -F $m red_$c.dat pred.dat e.esoln fwd.ctrl || true
-        if mf_refused "$W" F; then
-            record $f ${c}_$v $mode refusal "$(st PASS "stops at startup: MF does not work in spherical coordinates yet")"
-        else
-            record $f ${c}_$v $mode refusal "$(st FAIL "ran, or stopped without the MF message")"
-        fi
-        return
-    fi
     cp "$S/$f/${c}_$v/prep/er.esoln" "$S/$f/${c}_$v/prep/br.rhs" "$W/"
     job "$W" J "${L[@]}" -A J $m $dm $d jtd.rho jm.dat fwd.ctrl &
     job "$W" Q "${L[@]}" -A Q $m $dm $d qtd.rho qm.dat fwd.ctrl &
@@ -166,23 +149,20 @@ echo "##### runs (status form config mode test: value1 value2 rel note)"
 for f in $FORMS; do
     for cv in cart:cart sph:on sph:off; do
         c=${cv%:*}; v=${cv#*:}
-        [ "$f" = MF ] && [ "$c" = sph ] && [ "$v" = off ] && continue
-        if [ ! "$f$c" = MFsph ] && ! prep $f $c $v; then
+        if ! prep $f $c $v; then
             record $f ${c}_$v prep inputs "$(st FAIL "the random inputs were not made (see $S/$f/${c}_$v/prep)")"
             continue
         fi
         config $f $c $v ser &
         config $f $c $v mpi &
         wait
-        if [ ! "$f$c" = MFsph ]; then
-            for t in J Q L P S g; do
-                a=$S/$f/${c}_$v/mpi/$t.log; b=$S/$f/${c}_$v/ser/$t.log
-                tol=1e-8; [ $t = g ] && tol=1e-6
-                if [ -f "$a" ] && [ -f "$b" ]; then
-                    record $f ${c}_$v mpi_vs_ser $t "$("$PY" "$AP" same $t "$a" "$b" $tol || true)"
-                fi
-            done
-        fi
+        for t in J Q L P S g; do
+            a=$S/$f/${c}_$v/mpi/$t.log; b=$S/$f/${c}_$v/ser/$t.log
+            tol=1e-8; [ $t = g ] && tol=1e-6
+            if [ -f "$a" ] && [ -f "$b" ]; then
+                record $f ${c}_$v mpi_vs_ser $t "$("$PY" "$AP" same $t "$a" "$b" $tol || true)"
+            fi
+        done
     done
 done
 

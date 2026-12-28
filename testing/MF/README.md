@@ -9,6 +9,7 @@
 | `run_mfop_gnu.sh` | Builds and runs `t_mfop` against a serial gnu build (all its objects but `Mod3DMT`): `run_mfop_gnu.sh <build> <model.rho> <period> <work dir> [ref.bin]` (WSL) |
 | `run_mfop_intel.bat` | The same with ifx: `run_mfop_intel.bat <build> <cart\|sph> <model.rho> <period> <work dir> [ref.bin]` (relative paths) |
 | `run_sph_validation.sh` | Spherical MF against SP and SP2 on the SFF cases of `testing/SFF/run_cases.sh` (halfspace and cylinder, U and E primaries), the SFF on and off, serial and MPI np 3; gates MF vs SP2 and MF-MPI vs MF; SP vs SP2 and the halfspaces vs analytic are printed. `run_sph_validation.sh <gnu\|intel> <build root> <run root> [tol] [ptol]` |
+| `run_sph_exact.sh` | The SFF exact cases: layered models with the matching 1D primary (U and E grids, the MT preset; a 3-mode arbitrary source), MF against SP2 per component, scaled by its field in that mode; tol 1e-10. `run_sph_exact.sh <gnu\|intel> <build root> <global1d repo> <run root> [tol]`; `SKIP_RUNS=1` compares only |
 | `run_compare_gnu.sh` | Runs two MF executables, one after the other, on the same `-F` problem and compares them: peak memory, wall time, solver iterations, divergence corrections; the predicted data (`compare_dat.py`) and the E fields (`esoln_blocks.py close`) to a tolerance. `run_compare_gnu.sh <exe A> <exe B> <model.rho> <data.dat> <fwd.ctrl> <work dir> [tol]` (WSL) |
 | `run_compare_intel.ps1` | The same on Windows with ifx builds (peak working set). |
 

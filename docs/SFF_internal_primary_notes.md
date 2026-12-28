@@ -366,10 +366,12 @@ rely on. They are committed so that people and Claude read the same notes.
   Cartesian-generated data on the (E) grid. Use solver tolerance 1e-10 for `-g`, `-M` and any
   cross-compiler or SFF-vs-legacy inversion comparison (see the findings).
 - Three-way diff of `ModelSpace` and `GridDef`: `ModEM-global` vs global1d.
-- **The MF forward formulation in spherical coordinates (user, 2026-12-27): make it work,
-  later.** For now CMake warns and the executable stops at startup with a message
-  (`1e5646d1`). In progress since 2026-12-28: `docs/MF_spherical_report_and_plan.md`, the
-  generic operator `FWD_CtC/modelOperator3D.f90` with `sg_diff_oper_generic.f90`.
+- **The MF forward formulation in spherical coordinates: done (2026-12-28).** It runs with the
+  generic operator `FWD_CtC/modelOperator3D.f90` and `sg_diff_oper_generic.f90`; the refusal
+  (`1e5646d1`) is removed. Validated against SP and SP2 (forward, SFF on and off, serial and
+  MPI) and with the full `-A`/`-g` matrix, on both toolchains: `docs/MF_spherical_report_and_plan.md`
+  §8. Found on the way: upstream #14 (the boundary-edge source, which was also the MF `-A J`
+  asymmetry) and #15 (`BICG`).
 - **The time convention of complex source coefficients, LWS (user, 2026-12-28): planned,
   after the MF activation and the upstream propagation.** The LWS coefficients are complex and
   authored for +iωt; the `LWS` preset is mislabelled `TIME_NEGATIVE`. Today the time
@@ -421,8 +423,9 @@ rely on. They are committed so that people and Claude read the same notes.
   (branch-free couplings, one flux per edge per line in `Div`); (2) 2D coefficient arrays from
   the separable elements (negligible memory); (3) stored reciprocals (8–16 bytes per edge, not
   recommended). Report §4.5, and the commit messages of `24550336` and `cbb554f8`.
-- **MF `-A J` on the Cartesian cylinder: 0.3 % asymmetry, inherited from `main`
-  (2026-12-27).** d^T J m = 1.29200e7 vs m^T J^T d = 1.28815e7. The asymmetry stays at
+- **Resolved (2026-12-28): it was upstream #14, the Jmult source on the boundary edges
+  (`051a0510`); MF `-A J` now 4.5e-6, gated.** MF `-A J` on the Cartesian cylinder: 0.3 %
+  asymmetry, inherited from `main` (2026-12-27). d^T J m = 1.29200e7 vs m^T J^T d = 1.28815e7. The asymmetry stays at
   tolerance 1e-10, and a `main` build gives the same digits. The J^T side agrees with SP and
   SP2, so Jmult (MF's linearized forward problem) is the outlier. The matrix records it as
   KNOWN. To investigate (`docs/adjoint_gradient_test_report.md` §4).

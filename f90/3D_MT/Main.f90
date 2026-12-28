@@ -159,17 +159,6 @@ Contains
 	! Set global output level stored with the file units
 	output_level = cUserDef%output_level
 
-#if defined(BUILD_SPHERICAL) && !defined(SP_FORM)
-	!--------------------------------------------------------------------------
-	! The classic matrix-free forward formulation (MF) does not work in
-	! spherical coordinates yet: stop, rather than return wrong fields. CMake
-	! warns at configure time as well. (To be fixed later.)
-	call errStop('This executable was built with the matrix-free forward formulation (MF) '// &
-	    'in spherical coordinates (BUILD_SPHERICAL), which does not work yet. '// &
-	    'Rebuild with -DFORWARD_FORMULATION=SP2 (the default) or SP for spherical '// &
-	    'coordinates, or without -DBUILD_SPHERICAL for MF in Cartesian coordinates.')
-#endif
-
 	!--------------------------------------------------------------------------
     !  Read forward solver control in EMsolve3D (or use defaults)
     call readEMsolveControl(solverParams,cUserDef%rFile_fwdCtrl,exists,cUserDef%eps)

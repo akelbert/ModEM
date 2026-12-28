@@ -97,12 +97,6 @@ if (BUILD_SPHERICAL)
     if (FORCE_SPHERICAL)
         message(STATUS "  (-DFORCE_SPHERICAL is no longer needed and has no effect.)")
     endif()
-    if (FORWARD_FORMULATION STREQUAL "MF")
-        message(WARNING "The matrix-free forward formulation (MF) does not work in spherical "
-                        "coordinates yet. This build completes, but the executable stops at "
-                        "startup with an error. Use -DFORWARD_FORMULATION=SP2 (the default) or SP "
-                        "with -DBUILD_SPHERICAL=ON, or build MF without -DBUILD_SPHERICAL.")
-    endif()
     add_compile_definitions(BUILD_SPHERICAL)
 endif()
 

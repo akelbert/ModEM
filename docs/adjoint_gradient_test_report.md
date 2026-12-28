@@ -3,6 +3,35 @@
 Date: 2026-12-27. Branch `spherical-sff`, at the SFF Step 7 code (`2bbb7ade`) plus the fixes listed
 below. Driver: `testing/SFF/unit/run_adjoint_matrix.sh`; parser: `testing/SFF/unit/adj_parse.py`.
 
+## Update, 2026-12-28: MF after the fixes, now with spherical coordinates
+
+The sections below are the record of 2026-12-27. Since then:
+- MF runs in spherical coordinates, with the generic operator in grid elements
+  (`f90/3D_MT/FWD_CtC/modelOperator3D.f90`, `sg_diff_oper_generic.f90`); the refusal is gone.
+- Two pre-existing MF bugs were fixed (`docs/upstream_bug_fixes.md` #14, #15):
+  - `051a0510` (#14): the MF system kept an interior source on the boundary edges. **This was
+    the 0.3 % MF `-A J` asymmetry of §4**: the `Jmult` source −iωμ dσ E is nonzero on the
+    boundary edges, since dm covers the whole model. d^T J m was 1.29200e7 against
+    m^T J^T d = 1.28815e7; it is now 1.28815e7, and J^T d is unchanged. The KNOWN rule is
+    removed from the driver.
+  - `ec6bb908` (#15): `BICG` returned x = 0 when no iteration improved on its start.
+
+MF rerun with `FORMS=MF` (both toolchains, serial and MPI np 3, the same inputs as below):
+**54 PASS, 6 INFO, 0 FAIL on each toolchain.** MPI and serial gave the same numbers.
+Relative errors (serial):
+
+| Toolchain | Config | `-A J` | `-A Q` | `-A L` | `-A P` | `-A S` | `-g` (1e-10) | `-g` (1e-7, INFO) |
+|---|---|---|---|---|---|---|---|---|
+| gnu | cart_cart | 4.49e-06 | 0 | 1.16e-15 | 2.91e-14 | 0 | 1.68e-04 | 3.09e-03 |
+| gnu | sph_on | 4.27e-06 | 0 | 1.31e-14 | 7.15e-15 | 0 | 2.60e-04 | 5.85e-04 |
+| gnu | sph_off | 6.76e-07 | 0 | 5.39e-16 | 2.71e-14 | 0 | 1.50e-04 | 1.59e-03 |
+| ifx | cart_cart | 3.82e-06 | 0 | 0 | 2.48e-15 | 0 | 1.68e-04 | 3.65e-03 |
+| ifx | sph_on | 2.46e-09 | 0 | 8.47e-15 | 7.41e-15 | 0 | 2.60e-04 | 1.03e-04 |
+| ifx | sph_off | 7.28e-08 | 0 | 8.47e-15 | 7.41e-15 | 0 | 1.52e-04 | 6.78e-05 |
+
+The forward validation of spherical MF against SP and SP2 (`testing/MF/run_sph_validation.sh`)
+and the operator tests (`testing/MF/t_mfop.f90`) are in `docs/MF_spherical_report_and_plan.md` §8.
+
 ## 1. What was run
 
 | | |
