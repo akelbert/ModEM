@@ -33,6 +33,7 @@ To carry a fix over:
 | 10 | MPI `-M` (and MPI `-A J`): J m is linearized about the wrong field, so it is ~0 | `6c5f3fcf` | pure | `develop` only |
 | 11 | MPI, boundary values from a file: the workers unpack yZMax into xZMax | `481aec7f` | pure | present |
 | 12 | MPI, boundary values from a file: a worker's solve starts from its previous task's solution | `481aec7f` | pure | present |
+| 13 | `deall_sensMatrix` loops over `dm` with unset bounds: ifx crashes in the cleanup of `-S` | `SENSDEALL_FIX` | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 
@@ -201,6 +202,21 @@ To carry a fix over:
   serial already has it; serial results do not change.
 - **Checks:** serial `-A L`, `-A P`, `-A S` give the same numbers before and after; MPI equals
   serial (see #11).
+
+### 13. `deall_sensMatrix` loops over `dm` with unset bounds
+
+- **File:** `f90/SENS/SensMatrix.f90` (`deall_sensMatrix`).
+- **Bug:** the loop that frees `sens%v(i)%dm(j,k)` runs to the locals `nComp` and `nSite`,
+  which are never set (the constructor stores the sizes in `sens%v(i)%nComp`, `%nSite`).
+  With ifx their values are garbage. With `/check:all`, "Subscript #2 of the array DM has value 12
+  which is greater than the upper bound of 11". In a release build, `deall_modelParam`
+  works on memory past the array and the run ends with an access violation.
+- **Who is affected:** every job that builds the full Jacobian (`-S`, the `calcJ` jobs), with
+  ifx, at the cleanup after all the output is written. gfortran's garbage happens to be
+  harmless here; the code is wrong with any compiler.
+- **Fix:** take the bounds from `sens%v(i)%nComp` and `sens%v(i)%nSite`.
+- **Checks:** the ifx `/check:all` build runs `-S` to the end, and the release `-S` no longer
+  crashes. The `-S` outputs are unchanged.
 
 ## ModEM-global1d (`upstream/global1d`) and ModEM-global
 
