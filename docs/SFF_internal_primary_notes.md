@@ -370,6 +370,38 @@ rely on. They are committed so that people and Claude read the same notes.
   later.** For now CMake warns and the executable stops at startup with a message
   (`1e5646d1`). In progress since 2026-12-28: `docs/MF_spherical_report_and_plan.md`, the
   generic operator `FWD_CtC/modelOperator3D.f90` with `sg_diff_oper_generic.f90`.
+- **The time convention of complex source coefficients, LWS (user, 2026-12-28): planned,
+  after the MF activation and the upstream propagation.** The LWS coefficients are complex and
+  authored for +iωt; the `LWS` preset is mislabelled `TIME_NEGATIVE`. Today the time
+  convention is applied only to the output (`apply_output_convention`,
+  `primary1d_native_to_modem`): the coefficients are never conjugated, which is right only for
+  real coefficients. Both 1D solvers and ModEM are natively -iωt, and one preset plays two
+  roles (the coefficients' convention and the output's). With `LWS` = +iωt as the code stands,
+  the two conjugations would cancel and treat c as a -iωt amplitude.
+  - Plan: relabel `LWS` `TIME_POSITIVE`; conjugate the source coefficients once, next to
+    `rescale_source_coeffs`, when the source convention's time differs from the solver's
+    native; solve the primary and the 3D problem in -iωt; hand the primary to ModEM always in
+    the convention ISIGN gives (not the source preset's); FWD1D-style file output keeps its
+    per-preset output convention. The same change in global1d's FWD1D.
+  - Why it is exact: A₋ = conj(A₊) for the 1D and the 3D operators (real σ, real grid), so
+    A₋⁻¹ conj(c) = conj(A₊⁻¹ c), the SFF source -ISIGN iωμ (σ-σ1D) E_p included. IEEE
+    arithmetic is conjugation-symmetric: equal to round-off, likely bit for bit (library
+    complex functions may differ by ulps). Conditions: real σ and ε; only real factors on the
+    coefficients (Condon-Shortley, normalization, RADIAL_POTENTIAL: all real); no hard-coded i
+    (the `modem_normalize` factor 1/(iωμG) is one; not used by LWS, normalization 'none';
+    audit the 1D path for others).
+  - The data: no new output conjugation. `DataIO_ASCII` conjugates per data block from the
+    header's sign line (`exp(+i\omega t)`), on reading and on writing. Exact for the complex
+    types (impedances, tipper, interstation TF, the field types). To check before use with
+    +iωt data: `Off_Diagonal_Rho_Phase` (the phase sign logic looks inverted: it negates when
+    not conjugating), `Phase_Tensor` (the whole tensor changes sign), `Exy_Ampli_Phase` (no
+    convention handling). `.esoln` files stay -iωt.
+  - Tests: real coefficients byte-identical to today (up to the sign of a zero imaginary
+    part); the phase test (source × e^{iφ}: internal E × e^{-iφ}, impedances unchanged, data
+    written in +iωt × e^{+iφ}); a +iωt data file round trip; the LWS primary and predicted
+    data against the +iωt MATLAB/SIEM reference (also settles the Condon-Shortley hypothesis).
+  - Order (user, 2026-12-28): the MF activation commit; then propagate the bug fixes and the
+    symmetry test additions to `upstream/develop` (not `main`), validated; then this step.
 - **`-A O`, the operator test inside ModEM: tabled (user, 2026-12-28), to do later.**
   Upstream parses `-A O model.rho data.dat [fwd.ctrl]` and lists it in the help, but
   `Mod3DMT.f90` has no case for it ("not yet implemented"). Plan: `Otest(sigma0, allData)`
