@@ -35,7 +35,7 @@ To carry a fix over:
 | 12 | MPI, boundary values from a file: a worker's solve starts from its previous task's solution | `481aec7f` | pure | present |
 | 13 | `deall_sensMatrix` loops over `dm` with unset bounds: ifx crashes in the cleanup of `-S` | `48422788` | pure | present |
 | 14 | MF: an interior source on the boundary edges stalls the solver (an SFF anomaly that reaches the boundary) | `051a0510` | pure | present |
-| 15 | MF `BICG`: a solve that never improves on its start returns x = 0, and reads `rerr(0)` | `c70f9344` | pure | present |
+| 15 | MF `BICG`: a solve that never improves on its start returns x = 0, and reads `rerr(0)` | `ec6bb908` | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 
