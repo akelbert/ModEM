@@ -8,7 +8,16 @@ Branch `positive-isign-testing`, from `spherical-sff` at `f23a8084`. Worktree:
 e^{+iωt}, need no conjugation anywhere (the third option of the LWS discussion, taken all the
 way). The code must give the same data as the ISIGN = −1 code. Every complex quantity inside is
 the complex conjugate of its ISIGN = −1 counterpart. That is exact for real σ:
-A₊ = conj(A₋), so A₊⁻¹ conj(b) = conj(A₋⁻¹ b).
+A₊ = conj(A₋), so A₊⁻¹ conj(b) = conj(A₋⁻¹ b). That identity is the **test oracle** (§2),
+not a means of fixing the code.
+
+**Rule for every fix: ISIGN, explicitly, never conjugation.** ISIGN in `math_constants.f90` is
+the one global switch: edit it from −1 to +1 and back, rebuild, and the whole code follows.
+Wherever the code has an i that comes from ∂/∂t and is not written with ISIGN, the fix writes
+ISIGN into that expression (e^{ISIGN·iωt}, so ∂/∂t → ISIGN·iω and the e^{−iωt} term iωμσ
+becomes −ISIGN·iωμσ). No fix conjugates a solution, a primary or an operator to make up for a
+hard-coded sign. At ISIGN = −1 each such expression is byte-identical to today's (the factor is
+an exact ±1), which V1 checks.
 
 ## 1. The audit: what ISIGN reaches, and what it does not
 
@@ -30,12 +39,12 @@ I went through all 109 `ISIGN` uses in `f90/` and every `omega` / `cmplx(0,±1)`
 
 | # | Where | Problem under ISIGN = +1 | Fix |
 |---|---|---|---|
-| P1 | `FWD/boundary_ws.f90` and `boundary_wsS.f90`, through `Mod2d/WSfwd1Dmod.f90` and `WSfwd2Dmod.f90` (rebocc) | The legacy 2D/1D boundary-value solvers hard-code `DCMPLX(0, ωμσ)`, i.e. e^{−iωt}. The BCs of every Cartesian run, and of spherical runs with `SFF = .false.`, would be in the wrong convention. The 3D solve would then be wrong, not merely conjugated. | Conjugate the 2D solution (`Esol`) in `BC_x0_WS` / `BC_x0_WSS` when ISIGN = +1. This is exact, because σ is real. |
+| P1 | `FWD/boundary_ws.f90` and `boundary_wsS.f90`, through `Mod2d/WSfwd1Dmod.f90` and `WSfwd2Dmod.f90` (rebocc) | The legacy 2D/1D boundary-value solvers hard-code `DCMPLX(0, ωμσ)`, i.e. e^{−iωt}. The BCs of every Cartesian run, and of spherical runs with `SFF = .false.`, would be in the wrong convention. The 3D solve would then be wrong, not merely conjugated. | Write ISIGN into the three operator terms: `WSfwd1Dmod.f90` 46 and 112, `DCMPLX(R_ZERO, -ISIGN*Omue)` (and `-ISIGN*Omue*ss`); `WSfwd2Dmod.f90` 57, `DCMPLX(AA(jj,1), -ISIGN*Omue*AA(jj,4))`. These are the only time-derived i's in the 2D/1D solvers (`FwdTEmod`/`FwdTMmod` reach the operator only through `WSfwd2Dmod`'s `UpdateFreq`), and `boundary_ws*.f90` takes E only, with no i of its own. |
 | P2 | `DataFunc.f90` 774–790 (Off_Diagonal_Rho_Phase, linearized) | The phase derivative is `c1 = i·conj(Z)/\|Z\|²` = i/Z. The phase is φ = ISIGN·arg Z, so dφ = Re(−ISIGN·i·dZ/Z), and i/Z is right only for ISIGN = −1. J and Jᵀ of phase data would have the wrong sign. | `c1 = -ISIGN*i*conj(Z)/\|Z\|²`, at both PHS sites |
 | P3 | `Primary1D.f90` `primary1d_resolve_conventions` | The target convention is a preset (`EGBERTKELBERT2012_MODEM` and `LWS` are TIME_NEGATIVE), not ISIGN. The primary would reach ModEM in e^{−iωt}. | After the preset is chosen, set `target_conv%time_convention` from ISIGN (the primary always reaches ModEM in ModEM's convention; the LWS plan in the notes says the same) |
 | P4 | `Primary1D.f90` 675 (`msfac` = 1/(iωμ₀G)) and `output_convention.f90` 607 | The 'modem' normalization factor is written in e^{−iωt}. Under +1 it should be its conjugate. Data are ratios and do not notice, but raw-field data (`Ex_Field`, ...) and the `.esoln` would. | `1/(−ISIGN·iωμ₀G)`, in the ModEM-facing convention |
-| P5 | `.esoln` and `.rhs` files | They carry no time-convention tag. A file written by a −1 build and read by a +1 build is silently wrong: nested BCs, `-E` primaries, and the `-A L/P/S` inputs. | Write `ISIGN` into the `.esoln`/`.rhs` header (the `.esoln` already has header tags, T8.2). On reading, conjugate on a mismatch (or refuse). A file without a tag is −1 (all existing files). |
-| P6 | `Primary1D.f90` 1497–1507 (`column_impedance`, `intrinsic_impedance`) | Hard-coded e^{−iωt}. It feeds only the boundary report (side errors, magnitudes), so the effect is cosmetic. | Leave it, or use `-ISIGN`; the report is unchanged either way |
+| P5 | `.esoln` and `.rhs` files | They carry no time-convention tag. A file written by a −1 build and read by a +1 build is silently wrong: nested BCs, `-E` primaries, and the `-A L/P/S` inputs. | Write `ISIGN` into the `.esoln`/`.rhs` header (the `.esoln` already has header tags, T8.2). On reading, a tag ≠ ISIGN stops the run with a clear message (no conjugation); regenerate the file with the current build. A file without a tag is −1 (all existing files). |
+| P6 | `Primary1D.f90` 1497–1507 (`column_impedance`, `intrinsic_impedance`) | Hard-coded e^{−iωt}. It feeds only the boundary report (side errors, magnitudes), so the effect is cosmetic. | Use `-ISIGN` in both, for consistency; the report is unchanged either way |
 | P7 | `LWS` preset (`output_convention.f90` 254) | Labelled TIME_NEGATIVE; the coefficients are e^{+iωt} (the user's correction). | Relabel it TIME_POSITIVE (this is in the LWS plan already) |
 
 Not built, so not audited: the GPU maps (`cudaFortMap`, `hipFortMap`), `FWD_SPETSc2`, and `2D_MT`.
@@ -67,7 +76,7 @@ fields: +1 = conj(−1) ≤ 1e-12 (`esoln_blocks.py close` needs a `--conj` opti
 | V2 | `-F` Cartesian: hs, cyl (B1/B2), MF/SP/SP2, serial and MPI | P1; operators; solvers | data ≤ 1e-10 (expect identical); same iterations; `.esoln` = conj |
 | V3 | `-F` per data type, each with header sign + and −: Full_Impedance, Off_Diagonal_Impedance, Full_Vertical_Components, Full_Interstation_TF, Off_Diagonal_Rho_Phase, Phase_Tensor, Exy_Ampli_Phase, SFF raw fields (`Ex_Field`, ...) | DataIO conjugation; `DataFunc`; the phase convention above | data identical to the −1 run on the same file; phases identical whatever the sign |
 | V4 | `-F` spherical: legacy BCs (`SFF = .false.`), the default SFF (MT preset) with S1 and with S2, TIDE with a source file, nested BCs (self-nesting) | P1, P3, P4, the S1 recode, the S2 output conjugation | as V2; `primary_output` dumps = conj of the −1 dumps |
-| V5 | `-E` (B3 and T8) with primary files **regenerated** by the +1 build, and with the −1 files | P5 | regenerated: as V2. Old files: conjugated on reading (or refused), never silently wrong |
+| V5 | `-E` (B3 and T8) with primary files **regenerated** by the +1 build, and with the −1 files | P5 | regenerated: as V2. Old (untagged, −1) files under +1: refused with a clear message, never silently wrong |
 | V6 | `-M`, `-T`: Cartesian and spherical, all data types of V3 | J, Jᵀ, P2 | J m data ≤ 1e-10 vs −1; Jᵀd model ≤ 1e-10 (a real model gradient must not change) |
 | V7 | `run_adjoint_matrix.sh` (all of it: -A J, Q, L, P, S, -g; MF/SP/SP2 × 3 configs × serial/MPI), then `-A J` and `-g` on Rho_Phase and Phase_Tensor data | the adjoint structure under +1; **P2** (it is invisible to impedance data) | every gate as at −1; each number equal to the −1 run's to ~1e-10 |
 | V8 | 5-iteration NLCG `-I` (T6.5), Cartesian and spherical | the whole inversion | rms sequence identical to −1 (`nlcg_rms.py --compare`, 1e-8) |
@@ -88,11 +97,13 @@ I'll run V2 on `9cf226fd` first to confirm that P1 is real, then make the fixes.
 
 ## 3. Recoding S1 (`field1d.f90`) to run natively in e^{+iωt}
 
-**Approach (recommended): parameterize, don't hard-code.** S1 gets one time sign,
-`s = -ISIGN` (s = +1 is e^{−iωt}, the current code; s = −1 is e^{+iωt}). Every i that comes from
+**Approach (recommended): parameterize, don't hard-code.** S1 uses ISIGN itself (`field1d.f90`
+already sees it, through `use utilities` → `math_constants`). Below, s stands for `-ISIGN` as
+written in the code (s = +1 is e^{−iωt}, the current code; s = −1 is e^{+iωt}); there is no
+separate S1 sign variable. Every i that comes from
 ∂/∂t becomes s·i. Built with ISIGN = −1, S1 stays byte-identical to today, so the change can go
-back into `spherical-sff` and global1d without a fork. For the unit tests, it is a module
-variable `time_sign` (default −ISIGN), with a setter, so that one build can run both conventions.
+back into `spherical-sff` and global1d without a fork. The unit tests therefore compare two
+builds, one at ISIGN = −1 and one at +1.
 Hard-coding +iωt would leave two diverging copies of S1.
 
 **What changes (current line numbers):**
@@ -118,8 +129,15 @@ Hard-coding +iωt would leave two diverging copies of S1.
   signs (Im C < 0), and the conjugation note in `qResponse1d` goes away.
 
 **`output_convention.f90`:** `native_convention('S1')` returns time = TIME_POSITIVE when
-`time_sign = −1`. S2 stays e^{−iωt}. Under ISIGN = +1, `Primary1D` conjugates S2's output (the
+ISIGN = +1. S2 stays e^{−iωt}. Under ISIGN = +1, `Primary1D` conjugates S2's output (the
 existing `native ≠ target` branch, after P3) and passes S1's straight through.
+
+**The two conjugations that remain (open, for a decision).** Neither makes up for a hard-coded
+sign inside ModEM; both convert between a declared external convention and ISIGN:
+- `DataIO_ASCII` conjugates a complex data block whose file header sign ≠ ISIGN. That is the
+  data-file format (the header says which convention the numbers are in), and it stays.
+- `Primary1D` conjugates S2's output, because S2 is native e^{−iωt} and is not being recoded
+  (S1 only). The alternative is to write ISIGN into S2 the same way as S1, later.
 
 **The global1d copy.** `ModEM-global1d/EARTH/FWD/field1d.f90` is identical to ModEM's copy today.
 Make the change in one place and copy it, as before (FWD1D standalone: its OUTPUT_CONVENTION
@@ -129,15 +147,15 @@ handling then sees the S1 native time from `native_convention`).
 
 | | Test | Gate |
 |---|---|---|
-| T-S1.1 | The oracle: S1 at s = −1 with coefficients c equals conj(S1 at s = +1 with conj(c)), all components, H and E, EDGE and FACE staggering, USA coarse grid, l ≤ 30, periods 1 s – 1e5 s, the core at 1e5 S/m (the large-\|z\| branch) | ≤ 1e-14 relative (expect exact) |
-| T-S1.2 | s = +1 byte-identical to the pre-recode code | identical |
-| T-S1.3 | Q_l, C_l at s = −1 = conj of s = +1; halfspace C against the analytic e^{+iωt} value (Im C < 0) | 1e-12 |
+| T-S1.1 | The oracle: S1 in the ISIGN = +1 build with coefficients c equals conj(S1 in the −1 build with conj(c)), all components, H and E, EDGE and FACE staggering, USA coarse grid, l ≤ 30, periods 1 s – 1e5 s, the core at 1e5 S/m (the large-\|z\| branch) | ≤ 1e-14 relative (expect exact) |
+| T-S1.2 | The ISIGN = −1 build byte-identical to the pre-recode code | identical |
+| T-S1.3 | Q_l, C_l in the +1 build = conj of the −1 build; halfspace C against the analytic e^{+iωt} value (Im C < 0) | 1e-12 |
 | T-S1.4 | S1 vs S2 under ISIGN = +1 through `Primary1D` (S2 conjugated on output): the existing `test_s1_vs_s2_l1m0` ratio = +1 | as today |
-| T-S1.5 | The overflow regimes: thick-layer sub-stepping (Im kl·dr > 200) and l ≫ \|kl r\| underflow, at s = −1 | no NaN, matches T-S1.1 |
+| T-S1.5 | The overflow regimes: thick-layer sub-stepping (Im kl·dr > 200) and l ≫ \|kl r\| underflow, in the +1 build | no NaN, matches T-S1.1 |
 
 ## 4. Order of work
 
-1. **Confirm P1.** Run V2 on `9cf226fd` (the flip alone).
+1. **Confirm P1.** Run V2 on `9cf226fd` (the flip alone); the Cartesian data should be clearly wrong.
 2. **Fix P1–P5 and P7,** each as its own commit. Run V1 at ISIGN = −1 (byte-identical) after
    each.
 3. **The S1 recode** (§3): T-S1.1–T-S1.5; then V1 again.
