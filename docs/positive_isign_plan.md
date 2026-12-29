@@ -210,7 +210,7 @@ convention.
 | P5 `.esoln`/`.rhs` tag (+1 only), refused on mismatch | `4a8a6111` | committed |
 | P6 `column_impedance`, `intrinsic_impedance`, `layer_up` | `d5cd86ca` | committed |
 | P7 LWS TIME_POSITIVE | `85976dab` | committed |
-| S1 recode | (S1 commit) | committed |
+| S1 recode | `6b20fe9a` | committed |
 | S2 recode; `native_convention` follows ISIGN | `17c7ceb2` | committed |
 | V1 + V2 Cartesian (gnu), V1 + V4 + V5 spherical (gnu) | — | running |
 
