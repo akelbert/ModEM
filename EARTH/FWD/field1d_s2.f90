@@ -17,10 +17,12 @@ module field1d_s2
     ! by hand a second time would only re-risk the kind of subtle phase bug
     ! this project has already spent a long time isolating and fixing.
     !
-    ! TIME CONVENTION: e^{-i*omega*t}, matching the paper's own eq (1)-(2) and
-    ! its k = sqrt(i*omega*mu0*sigma) (same formula/sign as field1d.f90's kl),
-    ! so output is directly comparable to field1d.f90's output with no extra
-    ! conjugation for time-convention reasons.
+    ! TIME CONVENTION: e^{ISIGN*i*omega*t}, ModEM's (math_constants). With
+    ! ISIGN = -1 this is the paper's own eq (1)-(2) and its
+    ! k = sqrt(i*omega*mu0*sigma); in general k = sqrt(-ISIGN*i*omega*mu0*sigma),
+    ! the same formula/sign as field1d.f90's kl, so output is directly comparable
+    ! to field1d.f90's output with no conjugation for time-convention reasons.
+    ! The formulas quoted below are the paper's (ISIGN = -1).
     !
     ! PHYSICS. Only the toroidal potential T is excited: the paper shows that
     ! under the quasi-static approximation the poloidal potential P must
@@ -205,7 +207,8 @@ contains
         select case (kind)
         case (1)
             ! psi_bar_0(z|z0), eq A9
-            F0 = (exp(ci*z - aimag(z0)) - exp(-ci*z - aimag(z0))) / (2.0d0*ci)
+            ! sin(z), scaled by e^{-|Im z0|}: Im z0 has the sign of -ISIGN (kl)
+            F0 = (exp(ci*z - abs(aimag(z0))) - exp(-ci*z - abs(aimag(z0)))) / (2.0d0*ci)
             call riccati_ratio_psi(lmax, z, Rl)
             do l = 1,lmax
                 R1 = dcmplx(dble(2*l+1),0.0d0)/z0 * F0
@@ -219,8 +222,11 @@ contains
             ! (paper's eq A3, text following eq A4). NOTE the prefactor here
             ! is z0/(2l+1) (eq A7-A8) -- the RECIPROCAL of the psi case's
             ! (2l+1)/z0 (eq A5-A6) -- easy to invert by mistake, so flagged.
-            F0 = -ci * exp(ci*z + aimag(z0))
-            R1 = (1.0d0/z) - ci
+            ! In e^{ISIGN*i*omega*t} the decaying solution is -s*i*e^{s*i*z},
+            ! R_1 = 1/z - s*i, s = -ISIGN (the paper's e^{-i*omega*t}: s = +1),
+            ! scaled by e^{|Im z0|}
+            F0 = -(-ISIGN*ci) * exp((-ISIGN*ci)*z + abs(aimag(z0)))
+            R1 = (1.0d0/z) - (-ISIGN*ci)
             do l = 1,lmax
                 Fp(l) = z0/dcmplx(dble(2*l+1),0.0d0) * F0   ! = z0/(2l+1) * xi_bar_{l-1}
                 F0 = Fp(l) * R1
@@ -242,7 +248,7 @@ contains
         complex(8), dimension(lmax), intent(in):: T0, Tp0
         complex(8), dimension(lmax), intent(inout) :: T, Tp
         complex(8), dimension(lmax) :: S0,Sp0,C0,Cp0,Sz,Spz,Cz,Cpz,A,B,T0h,Tp0h
-        complex(8), parameter :: wr = dcmplx(0.0d0,-1.0d0)
+        complex(8), parameter :: wr = dcmplx(0.0d0,ISIGN*1.0d0)   ! the Wronskian, -s*i, s = -ISIGN
         integer :: l
 
         call riccati_rescaled(lmax, z0, z0, 1, S0, Sp0)
@@ -299,7 +305,7 @@ contains
         omega = 2.0d0*PI/period
         do j = 1,Nl
             rl(j) = earth%r0 + 1.0d0 - earth%layer(j)
-            kl(j) = sqrt(dcmplx(0.0d0,1.0d0)*omega*MU_0*earth%sigma(j))
+            kl(j) = sqrt(dcmplx(0.0d0,-ISIGN*1.0d0)*omega*MU_0*earth%sigma(j))   ! k^2 = -ISIGN*i*omega*mu0*sigma
         end do
         rmax = earth%rmax + 1.0d0
 
@@ -419,7 +425,7 @@ contains
         !--------------------------------------------------------------
         do l = 1,lmax
             rn0(l) = dcmplx(1.0d0,0.0d0)
-            rnp0(l) = tnp(l) - dcmplx(0.0d0,1.0d0)*omega*MU_0*earth%tau*rn0(l)
+            rnp0(l) = tnp(l) - dcmplx(0.0d0,-ISIGN*1.0d0)*omega*MU_0*earth%tau*rn0(l)   ! e^{ISIGN*i*omega*t}
         end do
 
         !--------------------------------------------------------------
@@ -646,7 +652,7 @@ contains
         end if
 
         omega = 2.0d0*PI/period
-        iomu0 = dcmplx(0.0d0,1.0d0) * omega * MU_0
+        iomu0 = dcmplx(0.0d0,-ISIGN*1.0d0) * omega * MU_0   ! -ISIGN*i*omega*mu0 (Faraday)
 
         call zero_cvector(H)
         if (present(E)) call zero_cvector(E)
@@ -679,8 +685,12 @@ contains
                 do k = 1,Nrs
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum + coeff2(l,m)*Tnsp(k,l)/Rs(k)*Yval(Yp,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum + coeff2(l,0)*Tnsp(k,l)/Rs(k)*Yval(Yp,l,0,lmax)
+                        do m = 1,l
+                            csum = csum + (coeff2(l,m)*Tnsp(k,l)/Rs(k)*Yval(Yp,l,m,lmax) &
+                                 + coeff2(l,-m)*Tnsp(k,l)/Rs(k)*Yval(Yp,l,-m,lmax))
                         end do
                     end do
                     H%x(i,j,k) = csum
@@ -696,8 +706,12 @@ contains
                 do k = 1,Nrs
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum + coeff2(l,m)*Tnsp(k,l)/Rs(k)*Yval(Yt,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum + coeff2(l,0)*Tnsp(k,l)/Rs(k)*Yval(Yt,l,0,lmax)
+                        do m = 1,l
+                            csum = csum + (coeff2(l,m)*Tnsp(k,l)/Rs(k)*Yval(Yt,l,m,lmax) &
+                                 + coeff2(l,-m)*Tnsp(k,l)/Rs(k)*Yval(Yt,l,-m,lmax))
                         end do
                     end do
                     H%y(i,j,k) = csum
@@ -713,8 +727,12 @@ contains
                 do k = 1,Nrr
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum + coeff2(l,m)*Tnr(k,l)*dble(l*(l+1))/Rr(k)**2*Yval(Y,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum + coeff2(l,0)*Tnr(k,l)*dble(l*(l+1))/Rr(k)**2*Yval(Y,l,0,lmax)
+                        do m = 1,l
+                            csum = csum + (coeff2(l,m)*Tnr(k,l)*dble(l*(l+1))/Rr(k)**2*Yval(Y,l,m,lmax) &
+                                 + coeff2(l,-m)*Tnr(k,l)*dble(l*(l+1))/Rr(k)**2*Yval(Y,l,-m,lmax))
                         end do
                     end do
                     H%z(i,j,k) = csum
@@ -736,8 +754,12 @@ contains
                 do k = 1,Nrr
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum + coeff2(l,m)*iomu0*Tnr(k,l)/Rr(k)*Yval(Yp,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum + coeff2(l,0)*iomu0*Tnr(k,l)/Rr(k)*Yval(Yp,l,0,lmax)
+                        do m = 1,l
+                            csum = csum + (coeff2(l,m)*iomu0*Tnr(k,l)/Rr(k)*Yval(Yp,l,m,lmax) &
+                                 + coeff2(l,-m)*iomu0*Tnr(k,l)/Rr(k)*Yval(Yp,l,-m,lmax))
                         end do
                     end do
                     E%y(i,j,k) = csum
@@ -756,8 +778,12 @@ contains
                 do k = 1,Nrr
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum - coeff2(l,m)*iomu0*Tnr(k,l)/Rr(k)*Yval(Yt,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum - coeff2(l,0)*iomu0*Tnr(k,l)/Rr(k)*Yval(Yt,l,0,lmax)
+                        do m = 1,l
+                            csum = csum - (coeff2(l,m)*iomu0*Tnr(k,l)/Rr(k)*Yval(Yt,l,m,lmax) &
+                                 + coeff2(l,-m)*iomu0*Tnr(k,l)/Rr(k)*Yval(Yt,l,-m,lmax))
                         end do
                     end do
                     E%x(i,j,k) = csum
@@ -795,8 +821,12 @@ contains
                 do k = 1,Nrr
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum + coeff2(l,m)*Tnrp(k,l)/Rr(k)*Yval(Yt,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum + coeff2(l,0)*Tnrp(k,l)/Rr(k)*Yval(Yt,l,0,lmax)
+                        do m = 1,l
+                            csum = csum + (coeff2(l,m)*Tnrp(k,l)/Rr(k)*Yval(Yt,l,m,lmax) &
+                                 + coeff2(l,-m)*Tnrp(k,l)/Rr(k)*Yval(Yt,l,-m,lmax))
                         end do
                     end do
                     H%y(i,j,k) = csum
@@ -812,8 +842,12 @@ contains
                 do k = 1,Nrr
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum + coeff2(l,m)*Tnrp(k,l)/Rr(k)*Yval(Yp,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum + coeff2(l,0)*Tnrp(k,l)/Rr(k)*Yval(Yp,l,0,lmax)
+                        do m = 1,l
+                            csum = csum + (coeff2(l,m)*Tnrp(k,l)/Rr(k)*Yval(Yp,l,m,lmax) &
+                                 + coeff2(l,-m)*Tnrp(k,l)/Rr(k)*Yval(Yp,l,-m,lmax))
                         end do
                     end do
                     H%x(i,j,k) = csum
@@ -829,8 +863,12 @@ contains
                 do k = 1,Nrs
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum + coeff2(l,m)*Tns(k,l)*dble(l*(l+1))/Rs(k)**2*Yval(Y,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum + coeff2(l,0)*Tns(k,l)*dble(l*(l+1))/Rs(k)**2*Yval(Y,l,0,lmax)
+                        do m = 1,l
+                            csum = csum + (coeff2(l,m)*Tns(k,l)*dble(l*(l+1))/Rs(k)**2*Yval(Y,l,m,lmax) &
+                                 + coeff2(l,-m)*Tns(k,l)*dble(l*(l+1))/Rs(k)**2*Yval(Y,l,-m,lmax))
                         end do
                     end do
                     H%z(i,j,k) = csum
@@ -850,8 +888,12 @@ contains
                 do k = 1,Nrs
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum - coeff2(l,m)*iomu0*Tns(k,l)/Rs(k)*Yval(Yt,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum - coeff2(l,0)*iomu0*Tns(k,l)/Rs(k)*Yval(Yt,l,0,lmax)
+                        do m = 1,l
+                            csum = csum - (coeff2(l,m)*iomu0*Tns(k,l)/Rs(k)*Yval(Yt,l,m,lmax) &
+                                 + coeff2(l,-m)*iomu0*Tns(k,l)/Rs(k)*Yval(Yt,l,-m,lmax))
                         end do
                     end do
                     E%x(i,j,k) = csum
@@ -867,8 +909,12 @@ contains
                 do k = 1,Nrs
                     csum = dcmplx(0.0d0,0.0d0)
                     do l = 1,lmax
-                        do m = -l,l
-                            csum = csum + coeff2(l,m)*iomu0*Tns(k,l)/Rs(k)*Yval(Yp,l,m,lmax)
+                        ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                        ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                        csum = csum + coeff2(l,0)*iomu0*Tns(k,l)/Rs(k)*Yval(Yp,l,0,lmax)
+                        do m = 1,l
+                            csum = csum + (coeff2(l,m)*iomu0*Tns(k,l)/Rs(k)*Yval(Yp,l,m,lmax) &
+                                 + coeff2(l,-m)*iomu0*Tns(k,l)/Rs(k)*Yval(Yp,l,-m,lmax))
                         end do
                     end do
                     E%y(i,j,k) = csum
@@ -920,7 +966,7 @@ contains
         Nt = grid%ny
         R0 = earth%r0
         omega = 2.0d0*PI/period
-        iomu0 = dcmplx(0.0d0,1.0d0) * omega * MU_0
+        iomu0 = dcmplx(0.0d0,-ISIGN*1.0d0) * omega * MU_0   ! -ISIGN*i*omega*mu0 (Faraday)
 
         ! unpack flat, degree-blocked coeff(:) into coeff2(l,-l:l) (as in
         ! sourceField1d_s2): degree-l block starts at l^2+1, size 2l+1,
@@ -959,13 +1005,21 @@ contains
                 cst = dcmplx(0.0d0,0.0d0)
                 csp = dcmplx(0.0d0,0.0d0)
                 do l = 1,lmax
-                    do m = -l,l
-                        ! Hr = (l(l+1)/r^2) T(r) Y ; at r=R0 -> l(l+1)/R0^2
-                        csr = csr + coeff2(l,m)*Tnr(1,l)*dble(l*(l+1))/R0**2*Yval(Y,l,m,lmax)
-                        ! Htheta = (1/r) T'(r) Yt ; at r=R0 -> Tnsp/R0
-                        cst = cst + coeff2(l,m)*Tnsp(1,l)/R0*Yval(Yt,l,m,lmax)
-                        ! Hphi = (1/r) T'(r) Yp
-                        csp = csp + coeff2(l,m)*Tnsp(1,l)/R0*Yval(Yp,l,m,lmax)
+                    ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                    ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                    ! Hr = (l(l+1)/r^2) T(r) Y ; at r=R0 -> l(l+1)/R0^2
+                    csr = csr + coeff2(l,0)*Tnr(1,l)*dble(l*(l+1))/R0**2*Yval(Y,l,0,lmax)
+                    ! Htheta = (1/r) T'(r) Yt ; at r=R0 -> Tnsp/R0
+                    cst = cst + coeff2(l,0)*Tnsp(1,l)/R0*Yval(Yt,l,0,lmax)
+                    ! Hphi = (1/r) T'(r) Yp
+                    csp = csp + coeff2(l,0)*Tnsp(1,l)/R0*Yval(Yp,l,0,lmax)
+                    do m = 1,l
+                        csr = csr + (coeff2(l,m)*Tnr(1,l)*dble(l*(l+1))/R0**2*Yval(Y,l,m,lmax) &
+                             + coeff2(l,-m)*Tnr(1,l)*dble(l*(l+1))/R0**2*Yval(Y,l,-m,lmax))
+                        cst = cst + (coeff2(l,m)*Tnsp(1,l)/R0*Yval(Yt,l,m,lmax) &
+                             + coeff2(l,-m)*Tnsp(1,l)/R0*Yval(Yt,l,-m,lmax))
+                        csp = csp + (coeff2(l,m)*Tnsp(1,l)/R0*Yval(Yp,l,m,lmax) &
+                             + coeff2(l,-m)*Tnsp(1,l)/R0*Yval(Yp,l,-m,lmax))
                     end do
                 end do
                 Hsurf(i,j,1) = csr
@@ -975,11 +1029,17 @@ contains
                 cst = dcmplx(0.0d0,0.0d0)
                 csp = dcmplx(0.0d0,0.0d0)
                 do l = 1,lmax
-                    do m = -l,l
-                        ! Etheta = (i*omega*mu0/r) T(r) Yp ; at r=R0 -> iomu0*Tnr/R0
-                        cst = cst + coeff2(l,m)*iomu0*Tnr(1,l)/R0*Yval(Yp,l,m,lmax)
-                        ! Ephi = -(i*omega*mu0/r) T(r) Yt
-                        csp = csp - coeff2(l,m)*iomu0*Tnr(1,l)/R0*Yval(Yt,l,m,lmax)
+                    ! m = 0, then each +-m pair in one addition, so that the sum is exact
+                    ! under conjugation (ISIGN = +1 vs -1), as in field1d.f90
+                    ! Etheta = (i*omega*mu0/r) T(r) Yp ; at r=R0 -> iomu0*Tnr/R0
+                    cst = cst + coeff2(l,0)*iomu0*Tnr(1,l)/R0*Yval(Yp,l,0,lmax)
+                    ! Ephi = -(i*omega*mu0/r) T(r) Yt
+                    csp = csp - coeff2(l,0)*iomu0*Tnr(1,l)/R0*Yval(Yt,l,0,lmax)
+                    do m = 1,l
+                        cst = cst + (coeff2(l,m)*iomu0*Tnr(1,l)/R0*Yval(Yp,l,m,lmax) &
+                             + coeff2(l,-m)*iomu0*Tnr(1,l)/R0*Yval(Yp,l,-m,lmax))
+                        csp = csp - (coeff2(l,m)*iomu0*Tnr(1,l)/R0*Yval(Yt,l,m,lmax) &
+                             + coeff2(l,-m)*iomu0*Tnr(1,l)/R0*Yval(Yt,l,-m,lmax))
                     end do
                 end do
                 Esurf(i,j,2) = cst

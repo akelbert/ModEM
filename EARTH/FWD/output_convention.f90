@@ -70,7 +70,7 @@ module output_convention
     ! transform, same as any other non-native target.
     ! ==========================================================================
 
-    use math_constants, only: prec, PI, MU_0
+    use math_constants, only: prec, PI, MU_0, ISIGN
     use sg_vector, only: cvector
 
     implicit none
@@ -217,7 +217,7 @@ module output_convention
         'EGBERTKELBERT2012_MODEM', TIME_NEGATIVE, NORM_FULL, .true., THETA_LAT, R_DOWN, 'E', .true., RADIAL_SURFACE)
 
     ! LWS (NASA "Living With a Star" project): S1's native convention (see
-    ! native_convention('S1'): MINUS_IWT, FULLY_NORM, colatitude N->S, r up,
+    ! native_convention('S1'): MINUS_IWT (at ISIGN = -1), FULLY_NORM, colatitude N->S, r up,
     ! E-primary) but with TWO deviations from native, both testing hypotheses
     ! about how the LWS-style (ionospheric-current / Sq) source coefficients
     ! this project uses are actually authored:
@@ -285,7 +285,7 @@ contains
     ! colatitude N->S, r up, E-primary), and differ natively in exactly ONE
     ! dimension: the RADIAL source-amplitude normalization (S1=SURFACE,
     ! S2=MULTIPOLE, see native_radial). Because SUNEGBERT2012 itself now carries
-    ! RADIAL_MULTIPOLE, native_convention('S2') == SUNEGBERT2012 exactly (S2 +
+    ! RADIAL_MULTIPOLE, native_convention('S2') == SUNEGBERT2012 exactly at ISIGN = -1 (S2 +
     ! SUNEGBERT2012 is the identity); native_convention('S1') is the same but
     ! with radial_norm = SURFACE.
     function native_convention(solver) result(conv)
@@ -295,6 +295,13 @@ contains
             case ('S1', 'S2')
                 conv = SUNEGBERT2012                     ! shared native bookkeeping
                 conv%radial_norm = native_radial(solver) ! the one solver-specific dimension
+                ! both solvers are written in e^{ISIGN*i*omega*t}: SUNEGBERT2012's
+                ! own convention (TIME_NEGATIVE) at ISIGN = -1 only
+                if (ISIGN > 0) then
+                    conv%time_convention = TIME_POSITIVE
+                else
+                    conv%time_convention = TIME_NEGATIVE
+                end if
             case default
                 write(0,*) 'output_convention: unknown solver: ', trim(solver)
                 stop 1
@@ -572,7 +579,7 @@ contains
     !     convention, only for target conventions with modem_normalize=.true.
     !===========================================================================
 
-    subroutine apply_modem_normalization(H, E, omega, d_air)
+    subroutine apply_modem_normalization(H, E, omega, d_air, time_sign)
         ! Rescales BOTH H and E (every component) by the single complex factor
         !     1 / (i * omega * mu0 * G),   G = (3/2) * sqrt(3/(4*pi)) * d_air,
         ! converting global1d's toroidal-potential ("unit external multipole")
@@ -597,13 +604,20 @@ contains
         ! d_air must be passed by the caller (from the grid: grid%r(1)*1e3 minus
         ! Earth radius r0), and omega=2*pi/period for the current period, since
         ! this module does not own the grid or the period loop.
+        ! time_sign (optional, default ISIGN): the time convention of H and E,
+        ! e^{time_sign*i*omega*t} -- ModEM's own (ISIGN) in Primary1D; FWD1D passes
+        ! that of its OUTPUT_CONVENTION, which the fields are already in
         type(cvector), intent(inout) :: H, E
         real(prec), intent(in)       :: omega, d_air
+        integer, intent(in), optional :: time_sign
         real(prec)                   :: G
         complex(prec)                :: factor
+        integer                      :: s
 
         G = 1.5_prec * sqrt(3.0_prec/(4.0_prec*PI)) * d_air
-        factor = 1.0_prec / dcmplx(0.0_prec, omega*MU_0*G)   ! 1/(i*omega*mu0*G)
+        s = ISIGN
+        if (present(time_sign)) s = time_sign
+        factor = 1.0_prec / dcmplx(0.0_prec, -s*omega*MU_0*G)   ! 1/(-s*i*omega*mu0*G), e^{s*i*omega*t}
 
         H%x = factor*H%x ; H%y = factor*H%y ; H%z = factor*H%z
         E%x = factor*E%x ; E%y = factor*E%y ; E%z = factor*E%z

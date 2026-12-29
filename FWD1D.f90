@@ -215,6 +215,7 @@ program fwd1d
     character(240)                              :: sfile
     real(8)                                     :: th_mid, ph_mid, lat_deg, lon_deg, d_air, Gnorm
     complex(8)                                  :: msfac
+    integer                                     :: tsign
     integer                                     :: is, js
     character(len=1)                            :: primary_grid  ! set below from native%primary_grid ('H' or 'E')
     character(80)                               :: period_file,label
@@ -293,6 +294,13 @@ program fwd1d
     else
         target_conv = get_convention(OUTPUT_CONVENTION)
         write(*,*) 'Output convention requested: ', trim(OUTPUT_CONVENTION)
+    end if
+    ! the fields are written in target_conv's time convention, e^{tsign*i*omega*t},
+    ! whatever ISIGN the solvers use (the ModEM normalization below needs it)
+    if (target_conv%time_convention == TIME_POSITIVE) then
+        tsign = 1
+    else
+        tsign = -1
     end if
     primary_grid = native%primary_grid
 
@@ -584,7 +592,7 @@ program fwd1d
             if (target_conv%modem_normalize) then
                 d_air = grid%r(1)*1.0d3 - earth%r0
                 Gnorm = 1.5d0 * sqrt(3.0d0/(4.0d0*PI)) * d_air
-                msfac = 1.0d0 / dcmplx(0.0d0, (2.0d0*PI/T(i))*MU_0*Gnorm)
+                msfac = 1.0d0 / dcmplx(0.0d0, -tsign*(2.0d0*PI/T(i))*MU_0*Gnorm)   ! 1/(-tsign*i*omega*mu0*G)
                 Hsurf = msfac*Hsurf; Esurf = msfac*Esurf
             end if
         end if
@@ -609,7 +617,7 @@ program fwd1d
         ! output_convention.f90's apply_modem_normalization / the
         ! EGBERTKELBERT2012_MODEM preset / docs/source_normalization.pdf.
         if (OUTPUT_FORMAT /= 'OFF' .and. target_conv%modem_normalize) then
-            call apply_modem_normalization(h1d, e1d, 2.0d0*PI/T(i), grid%r(1)*1.0d3 - earth%r0)
+            call apply_modem_normalization(h1d, e1d, 2.0d0*PI/T(i), grid%r(1)*1.0d3 - earth%r0, time_sign=tsign)
         end if
 
         call reset_time(fwd1d_timer)
