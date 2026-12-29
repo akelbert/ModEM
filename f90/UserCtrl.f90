@@ -90,7 +90,9 @@ module UserCtrl
    ! secondary field formulation's N-polarization output, where a single
    ! combined file can otherwise get unwieldy for downstream per-mode
    ! tooling. Applies to whatever is written, not only to SFF transmitters
-   ! specifically. See ioMod/ioAscii.f90's write_solnVectorMTX.
+   ! specifically. See ioMod/ioAscii.f90's write_solnVectorMTX. 'NONE'
+   ! writes no EM solution file at all (e.g. a forward run that only needs
+   ! the data or the surface fields).
    character(80)       :: esoln_output
     
 	! Specify covariance configuration
@@ -141,6 +143,12 @@ module UserCtrl
     ! Internal 1D primary output switches (&primary1d)
     logical             :: primary_surface_output
     logical             :: primary_qresponse_output
+    ! surface_output = .true. (&forward) also writes the E and H fields of
+    ! every transmitter at the Earth's surface, at the lateral cell centres,
+    ! one ASCII file per period and mode (3D_MT/SurfaceOutput.f90; spherical
+    ! build only). (Not between the strings above: Sub_MPI packs those as one
+    ! block from ctrl%job.)
+    logical             :: surface_output
     ! The forward configuration (SFF or not, and its primary) as the namelist
     ! gives it, per group: sff_keys(0) is &forward (every transmitter type),
     ! sff_keys(1:) are &forward_mt, &forward_csem, &forward_tide,
@@ -156,7 +164,7 @@ module UserCtrl
   integer, parameter :: USER_CTRL_N_STRINGS = 36
   integer, parameter :: USER_CTRL_N_INTEGERS = 2
   integer, parameter :: USER_CTRL_N_FLOAT_DOUBLES =  3
-  integer, parameter :: USER_CTRL_N_LOGICALS = 3
+  integer, parameter :: USER_CTRL_N_LOGICALS = 4
 
 Contains
 
@@ -194,6 +202,7 @@ Contains
   	ctrl%wFile_Sens = 'n'
   	ctrl%rFile_Cov = 'n'
     ctrl%esoln_output = 'ALL'
+    ctrl%surface_output = .false.
 #ifdef HDF5
     ctrl%data_input_format ='HDF5'
     ctrl%data_output_format ='HDF5'
@@ -1242,13 +1251,15 @@ Contains
      character(len=80) :: preset, primary_model, primary_model_file, primary_field
      character(len=80) :: primary_field_file, primary_source_file, primary_normalization
      character(len=80) :: esoln_output
+     logical :: surface_output
 
      namelist /forward/ SFF, preset, primary_model, primary_model_file, &
                         primary_field, primary_field_file, &
-                        esoln_output, primary_source_file, &
+                        esoln_output, surface_output, primary_source_file, &
                         primary_normalization
 
      esoln_output = ctrl % esoln_output
+     surface_output = ctrl % surface_output
      call init_keys(.false.)
      read(nl_fid, nml=forward, iostat=iostat, iomsg=iomsg) 
      if (iostat /= 0) then
@@ -1281,14 +1292,15 @@ Contains
      write(0,*) "Optional namelist section '&forward' was read!"
 
      select case (trim(esoln_output))
-        case ('ALL','PER_PERIOD','PER_PERIOD_MODE')
+        case ('ALL','PER_PERIOD','PER_PERIOD_MODE','NONE')
            continue
         case default
-           write(0,*) "ERROR: namelist '&forward' esoln_output must be 'ALL', 'PER_PERIOD' or ", &
-                      "'PER_PERIOD_MODE' (got '"//trim(esoln_output)//"')"
+           write(0,*) "ERROR: namelist '&forward' esoln_output must be 'ALL', 'PER_PERIOD', ", &
+                      "'PER_PERIOD_MODE' or 'NONE' (got '"//trim(esoln_output)//"')"
            call ModEM_abort()
      end select
      ctrl % esoln_output = esoln_output
+     ctrl % surface_output = surface_output
 
   contains
 
@@ -1385,7 +1397,8 @@ Contains
       integer :: nl_fid
 
       write(nl_fid, '(a)') '&forward'
-      write(nl_fid, '(a)') '    esoln_output = "ALL"        ! EM solution output granularity: "ALL" | "PER_PERIOD" | "PER_PERIOD_MODE"'
+      write(nl_fid, '(a)') '    esoln_output = "ALL"        ! EM solution output granularity: "ALL" | "PER_PERIOD" | "PER_PERIOD_MODE" | "NONE"'
+      write(nl_fid, '(a)') '    surface_output = .false.    ! also write the surface E and H of each period and mode (spherical build)'
       write(nl_fid, '(a)') '    ! The keys below configure the forward computation of EVERY transmitter type in the'
       write(nl_fid, '(a)') '    ! run; to configure one type, use its group (&forward_mt, &forward_tide, ...) instead.'
       write(nl_fid, '(a)') '    ! Setting them both here and in a &forward_<type> group is an error.'

@@ -18,7 +18,7 @@
 !   (modem_normalize)     primary_normalization    'auto' | 'modem' | 'none' | 'surface'
 !                                                  (see 'The scale of the primary' below)
 !   OUTPUT_FORMAT         primary_output           'off' | 'modem' | 'global'
-!   ESOLN_OUTPUT          esoln_output (&forward)  'ALL' | 'PER_PERIOD' | 'PER_PERIOD_MODE'
+!   ESOLN_OUTPUT          esoln_output (&forward)  'ALL' | 'PER_PERIOD' | 'PER_PERIOD_MODE' | 'NONE'
 !   OUTPUT_SURFACE        primary_surface_output
 !   OUTPUT_QRESPONSE      primary_qresponse_output
 !   fake pole (args 5,6)  none: cfg%fake_center, test-only (see below)
@@ -186,6 +186,9 @@ contains
     c%normalization     = 'auto'
     c%output            = lower(adjustl(ctrl%primary_output))
     c%esoln_output      = upper(adjustl(ctrl%esoln_output))
+    ! 'NONE' turns off the solution file of the run; the primary's own file
+    ! is set by primary_output, and written whole
+    if (trim(c%esoln_output) == 'NONE') c%esoln_output = 'ALL'
     c%surface_output    = ctrl%primary_surface_output
     c%qresponse_output  = ctrl%primary_qresponse_output
     c%average_model     = .false.
