@@ -434,6 +434,13 @@ contains
     else
        target_conv = get_convention(cname)
     end if
+    ! the primary reaches ModEM in ModEM's own time convention, e^{ISIGN*i*omega*t},
+    ! whatever the preset (the presets describe FWD1D's output files)
+    if (ISIGN > 0) then
+       target_conv%time_convention = TIME_POSITIVE
+    else
+       target_conv%time_convention = TIME_NEGATIVE
+    end if
     select case (trim(cfg%normalization))
     case ('modem'); target_conv%modem_normalize = .true.
     case ('none');  target_conv%modem_normalize = .false.
