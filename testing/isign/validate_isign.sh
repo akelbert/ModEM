@@ -10,7 +10,8 @@
 #
 # Trees, each built for FORMS x {cart, cart-mpi} into <root>/<tree>/<tc>-[mf-|sp-]cart[-mpi]:
 #   plus   <plus source>, ISIGN = +1
-#   minus  <plus source> at its HEAD (git archive) with ISIGN set to -1 in math_constants.f90
+#   minus  a copy of the <plus source> working tree (without .git and build-*) with ISIGN set
+#          to -1 in math_constants.f90 (a copy, not git: git in WSL cannot read Windows worktrees)
 #   ref    <ref source>
 # Stages (inputs: the Cartesian cylinder and halfspace of debug-serial/CylinderModel, the
 # 3-period template testing/SFF/data/cyl_cart_3per.dat, header exp(+i\omega t)):
@@ -77,10 +78,10 @@ echo "##### validate_isign ($TC): plus $PLUS ($(git -C "$PLUS" log --oneline -1 
 MINUS=$ROOT/src-minus
 if has build && [ "${SKIP_BUILD:-0}" != 1 ]; then
     rm -rf "$MINUS"; mkdir -p "$MINUS"
-    git -C "$PLUS" archive HEAD | tar -x -C "$MINUS"
+    ( cd "$PLUS" && tar --exclude='./build-*' --exclude=./.git -cf - . ) | tar -x -C "$MINUS"
     MC=$MINUS/f90/UTILS/math_constants.f90
     sed -i 's/^\( *integer, parameter *:: *ISIGN *= *\)+1/\1-1/' "$MC"
-    if grep -q 'ISIGN *= *-1' "$MC"; then rec PASS build "minus source" "ISIGN = -1 ($(git -C "$PLUS" rev-parse --short HEAD))"
+    if grep -q 'ISIGN *= *-1' "$MC"; then rec PASS build "minus source" "ISIGN = -1, a copy of $PLUS"
     else rec FAIL build "minus source" "could not set ISIGN = -1 in $MC"; exit 1; fi
 fi
 
