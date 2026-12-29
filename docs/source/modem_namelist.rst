@@ -43,6 +43,7 @@ Each namelist section is optional and can be omitted completely if desired.
      /
      &forward
          esoln_output = 'ALL'
+         surface_output = .false.
      /
      &forward_mt
          ! spherical build; the Cartesian build writes SFF = .false. here
@@ -96,7 +97,7 @@ applies to every transmitter type in the run; ``&forward_mt``,
 ``&forward_csem``, ``&forward_tide``, ``&forward_global`` and
 ``&forward_sff`` apply to one type each. The configuration keys below can be
 set in ``&forward`` or in the type groups, but not in both in one file.
-``esoln_output`` is a ``&forward`` key only.
+``esoln_output`` and ``surface_output`` are ``&forward`` keys only.
 
 Nothing is assumed from a missing group:
 
@@ -157,9 +158,22 @@ value came from, and writes it to ``namelist.resolved.nl``. Used as
     +-----------------------+-------------------+-----------+---------------------------------------------------------------+
     | esoln_output          | 'ALL',            | 'ALL'     | EM solution output granularity (&forward only).               |
     |                       | 'PER_PERIOD',     |           | 'ALL': Write all esolns output into one file.                 |
-    |                       | 'PER_PERIOD_MODE' |           | 'PER_PERIOD': Write esolns output into a file for each period |
-    |                       |                   |           | 'PER_PERIOD_MODE': Write esolns into a file for each period   |
+    |                       | 'PER_PERIOD_MODE',|           | 'PER_PERIOD': Write esolns output into a file for each period |
+    |                       | 'NONE'            |           | 'PER_PERIOD_MODE': Write esolns into a file for each period   |
     |                       |                   |           | and mode.                                                     |
+    |                       |                   |           | 'NONE': Write no EM solution file (the primary's own file,    |
+    |                       |                   |           | primary_output = 'modem', is still written, whole).           |
+    +-----------------------+-------------------+-----------+---------------------------------------------------------------+
+    | surface_output        | .true., .false.   | .false.   | Also write the E and H fields at the Earth's surface          |
+    |                       |                   |           | (&forward only; spherical build): one ASCII file per period   |
+    |                       |                   |           | and mode, <stem>.T<ii>.mode<mm>.surface, where <stem> is the  |
+    |                       |                   |           | EM solution file name (else the data file name) without its   |
+    |                       |                   |           | extension. The 14 columns of primary_surface_output (lat,     |
+    |                       |                   |           | lon, then Hr, Hth, Hph, Er, Eth, Eph, real and imaginary) at  |
+    |                       |                   |           | the surface cell centres, by the interpolation of the field   |
+    |                       |                   |           | data: E and Hr at z = 0 exact to the grid, Hth and Hph from   |
+    |                       |                   |           | the faces half a cell above and below, Er on the Earth side.  |
+    |                       |                   |           | See 3D_MT/SurfaceOutput.f90.                                  |
     +-----------------------+-------------------+-----------+---------------------------------------------------------------+
 
 io Section

@@ -253,7 +253,14 @@ rely on. They are committed so that people and Claude read the same notes.
 - **`source_convention = 'auto'`** resolves to `'LWS'` when a source file is given (use b) and to
   `'EGBERTKELBERT2012_MODEM'` otherwise (use a). `'NATIVE'` is accepted, as in FWD1D.
 - **`esoln_output`** (`&forward`) also sets how `primary_output = 'modem'` splits its files, as
-  FWD1D's `ESOLN_OUTPUT` does.
+  FWD1D's `ESOLN_OUTPUT` does. `'NONE'` writes no solution file of the run; the primary's own
+  file is then written whole (`'ALL'`).
+- **`surface_output`** (`&forward`, spherical build) writes the solution's E and H at the surface
+  cell centres, one file per period and mode, in the 14-column format of `primary_surface_output`
+  (`3D_MT/SurfaceOutput.f90`). It uses the interpolation of the field data, so a site at a cell
+  centre predicts the same values; in a halfspace it matches the primary's surface file to 6e-7 in
+  E and Hr, and to 1.1e-3 in Hth, Hph (ModEM's B is averaged over the faces half a cell above and
+  below the surface; FWD1D's is exact at r = R_earth).
 - **`Primary1D` (Step 2)** has:
   - `primary1d_configure`: validates every key in both builds (`errStop` on a bad value); called
     in `initGlobalData`

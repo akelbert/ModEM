@@ -34,6 +34,7 @@ target_sources(${MODEM_EXE}
     PRIVATE SFFConfig.f90
     PRIVATE SolnSpace.f90
     PRIVATE SolverSens.f90
+    PRIVATE SurfaceOutput.f90
     PRIVATE Sub_MPI.f90
     PRIVATE DataIO.f90
     PRIVATE DataIO_ASCII.f90

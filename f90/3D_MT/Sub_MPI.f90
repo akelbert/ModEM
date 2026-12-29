@@ -146,6 +146,7 @@ end subroutine count_number_of_messages_to_RECV
         call MPI_Pack(ctrl%storeSolnsInFile,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
         call MPI_Pack(ctrl%primary_surface_output,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
         call MPI_Pack(ctrl%primary_qresponse_output,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
+        call MPI_Pack(ctrl%surface_output,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
         ! the forward configuration groups (&forward, &forward_<type>)
         do ig = 0, SFF_NGROUPS
            call MPI_Pack(ctrl%sff_keys(ig)%SFF_set,1,MPI_LOGICAL, userdef_control_package, Nbytes, index, MPI_COMM_WORLD, ierr)
@@ -218,6 +219,7 @@ end subroutine pack_userdef_control
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%storeSolnsInFile,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_surface_output,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
    call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%primary_qresponse_output,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
+   call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%surface_output,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
    do ig = 0, SFF_NGROUPS
       call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%sff_keys(ig)%SFF_set,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)
       call MPI_Unpack(userdef_control_package, Nbytes, index, ctrl%sff_keys(ig)%SFF,1, MPI_LOGICAL,MPI_COMM_WORLD, ierr)

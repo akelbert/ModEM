@@ -641,6 +641,7 @@ contains
     write(u,'(a)') '! Every key is explicit; used as namelist.modem.nl it gives the same configuration.'
     write(u,'(a)') '&forward'
     write(u,'(a)') '  esoln_output = '''//trim(ctrl%esoln_output)//''''
+    write(u,'(a)') '  surface_output = '//trim(ltext(ctrl%surface_output))
     write(u,'(a)') '/'
     do t = 1, SFF_NGROUPS
        if (sffCfg(t)%ntx == 0) cycle

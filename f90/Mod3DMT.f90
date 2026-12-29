@@ -16,6 +16,7 @@ program Mod3DMT
      use utilities
      use ModelSpace
      use Primary1D, only: primary1d_compute, primary1d_esoln_name, primary1d_cfg_t
+     use SurfaceOutput, only: write_surface_fields, surface_file_stem
      use SFFConfig, only: sffCfg, sff_report, sff_write_resolved, sff_primary_cfg, sff_output_tag, &
                           SFF_RESOLVED_NAMELIST, K_MODEL, K_MODEL_FILE, K_FIELD, K_FIELD_FILE, &
                           sff_esoln_tag
@@ -232,7 +233,7 @@ program Mod3DMT
                 if (trim(pcfg%output) == 'modem') then
                     call esoln_tags(eAllPrimary%nTx)
                     call write_solnVectorMTX(eAllPrimary, trim(primary1d_esoln_name(pcfg, ptag)), &
-                                             cUserDef%esoln_output, etags)
+                                             pcfg%esoln_output, etags)
                 end if
             end if
         end if
@@ -533,11 +534,23 @@ program Mod3DMT
 
      end select
 
-     if (write_EMsoln) then
+     if (write_EMsoln .and. trim(cUserDef%esoln_output) /= 'NONE') then
          ! write out EM solutions
          write(*,*) 'Saving the EM solution...'
          call esoln_tags(eAll%nTx)
          call write_solnVectorMTX(eAll,cUserDef%wFile_EMsoln,cUserDef%esoln_output,etags)
+     else if (write_EMsoln) then
+         write(*,*) 'Not saving the EM solution (esoln_output = ''NONE'')'
+     end if
+
+     if (cUserDef%surface_output .and. eAll%allocated) then
+         ! the E and H fields at the Earth's surface, one file per period and mode
+         write(*,*) 'Saving the surface fields...'
+         call esoln_tags(eAll%nTx)
+         call write_surface_fields(eAll, trim(surface_file_stem(cUserDef%wFile_EMsoln, &
+                                   cUserDef%wFile_Data)), etags)
+     else if (cUserDef%surface_output) then
+         write(*,*) 'surface_output: this job computes no EM solution; no surface fields written'
      end if
 
      if (write_EMrhs) then
