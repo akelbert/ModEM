@@ -6,7 +6,7 @@
 #     <ref source>:  spherical-sff (ISIGN = -1), the reference
 #     gnu: from WSL (gfortran + OpenMPI); intel: from Git Bash (ifx + Intel MPI)
 #   SKIP_BUILD=1 reuses the builds; NP (default 3) MPI ranks; FORMS (default "SP2 SP MF");
-#   STAGES (default "build V1 V2"), a subset to run.
+#   STAGES (default "build V1 V2"), a subset to run; TREES (default "plus minus ref"), the trees to build.
 #
 # Trees, each built for FORMS x {cart, cart-mpi} into <root>/<tree>/<tc>-[mf-|sp-]cart[-mpi]:
 #   plus   <plus source>, ISIGN = +1
@@ -107,7 +107,7 @@ if has build && [ "${SKIP_BUILD:-0}" != 1 ]; then
         if [ -f "$x" ]; then rec PASS build "$tree $f $cfg" "$(basename "$x")"
         else rec FAIL build "$tree $f $cfg" "no executable (see $W/build_${tree}_${f}_$cfg.log)"; fi
     }
-    for tree in plus minus ref; do
+    for tree in ${TREES:-plus minus ref}; do
         case $tree in plus) src=$PLUS ;; minus) src=$MINUS ;; ref) src=$REF ;; esac
         for f in $FORMS; do for cfg in cart cart-mpi; do bld $tree "$src" $f $cfg; done; done
     done
