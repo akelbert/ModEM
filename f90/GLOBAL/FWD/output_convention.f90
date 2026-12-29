@@ -218,7 +218,7 @@ module output_convention
         'EGBERTKELBERT2012_MODEM', TIME_NEGATIVE, NORM_FULL, .true., THETA_LAT, R_DOWN, 'E', .true., RADIAL_SURFACE)
 
     ! LWS (NASA "Living With a Star" project): S1's native convention (see
-    ! native_convention('S1'): MINUS_IWT, FULLY_NORM, colatitude N->S, r up,
+    ! native_convention('S1'): MINUS_IWT (at ISIGN = -1), FULLY_NORM, colatitude N->S, r up,
     ! E-primary) but with TWO deviations from native, both testing hypotheses
     ! about how the LWS-style (ionospheric-current / Sq) source coefficients
     ! this project uses are actually authored:
@@ -287,7 +287,7 @@ contains
     ! colatitude N->S, r up, E-primary), and differ natively in exactly ONE
     ! dimension: the RADIAL source-amplitude normalization (S1=SURFACE,
     ! S2=MULTIPOLE, see native_radial). Because SUNEGBERT2012 itself now carries
-    ! RADIAL_MULTIPOLE, native_convention('S2') == SUNEGBERT2012 exactly (S2 +
+    ! RADIAL_MULTIPOLE, native_convention('S2') == SUNEGBERT2012 exactly at ISIGN = -1 (S2 +
     ! SUNEGBERT2012 is the identity); native_convention('S1') is the same but
     ! with radial_norm = SURFACE.
     function native_convention(solver) result(conv)
@@ -297,6 +297,13 @@ contains
             case ('S1', 'S2')
                 conv = SUNEGBERT2012                     ! shared native bookkeeping
                 conv%radial_norm = native_radial(solver) ! the one solver-specific dimension
+                ! both solvers are written in e^{ISIGN*i*omega*t}: SUNEGBERT2012's
+                ! own convention (TIME_NEGATIVE) at ISIGN = -1 only
+                if (ISIGN > 0) then
+                    conv%time_convention = TIME_POSITIVE
+                else
+                    conv%time_convention = TIME_NEGATIVE
+                end if
             case default
                 write(0,*) 'output_convention: unknown solver: ', trim(solver)
                 call errStop('output_convention: invalid input (see the message above)')
