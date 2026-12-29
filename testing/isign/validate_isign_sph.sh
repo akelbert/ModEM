@@ -9,9 +9,10 @@
 #
 # Builds: SP2 spherical, serial and MPI, into <root>/<tree>/<tc>-sph[-mpi].
 # Cases (testing/SFF/data, the models of debug-serial/CylinderModel), serial unless named mpi:
-#   s1       the cylinder (U grid), the default: SFF with the MT preset, S1
+#   s1       the cylinder (U grid), the default: SFF with the MT preset, S1 (primary_output =
+#            'modem': the primary itself is compared too, the S1 oracle T-S1.1 on this grid)
 #   s1_mpi   the same, MPI
-#   s2       the same, &primary1d primary_solver = 'S2'
+#   s2       the same, &primary1d primary_solver = 'S2' (T-S2.1 likewise)
 #   off      the same, SFF = .false. (the legacy 2D/1D BCs, P1)
 #   hs_E     the halfspace on the E grid, the default
 #   tide     MT + one TIDE transmitter with a source file (TIDE: SFF, primary_output = 'modem')
@@ -111,7 +112,8 @@ fi
 # ---------------------------------------------------------------- inputs
 I=$W/in; mkdir -p "$I"
 nlw() { local f=$1; shift; printf '%s\n' "$@" > "$I/$f"; }
-nlw nl_s2.nl   "&primary1d" "  primary_solver = 'S2'" "/"
+nlw nl_s1.nl   "&primary1d" "  primary_output = 'modem'" "/"
+nlw nl_s2.nl   "&primary1d" "  primary_solver = 'S2'" "  primary_output = 'modem'" "/"
 nlw nl_tide.nl "&forward_tide" "  SFF = .true." "  primary_model = 'average'" "  primary_field = 'compute'" \
                "  primary_source_file = 'tide_source_1mode.prm'" "/" "&primary1d" "  primary_output = 'modem'" "/"
 CYL_U=$TESTDATA/CylinderModel+QuarterSpace+Spherical.rho; HS_E=$TESTDATA/E/Halfspace+Spherical_E.rho
@@ -120,7 +122,8 @@ case_in() {  # case_in <case> <dir>: model, template, namelist, extra files
     local c=$1 d=$2
     cp "$D/sff_test.fwd" "$d/fwd.ctrl"
     case $c in
-        s1|s1_mpi|nest*) cp "$CYL_U" "$d/model.rho"; cp "$D/cyl_sph_3per.dat" "$d/template.dat" ;;
+        s1|s1_mpi) cp "$CYL_U" "$d/model.rho"; cp "$D/cyl_sph_3per.dat" "$d/template.dat"; cp "$I/nl_s1.nl" "$d/namelist.modem.nl" ;;
+        nest*) cp "$CYL_U" "$d/model.rho"; cp "$D/cyl_sph_3per.dat" "$d/template.dat" ;;
         s2)   cp "$CYL_U" "$d/model.rho"; cp "$D/cyl_sph_3per.dat" "$d/template.dat"; cp "$I/nl_s2.nl" "$d/namelist.modem.nl" ;;
         off)  cp "$CYL_U" "$d/model.rho"; cp "$D/cyl_sph_3per.dat" "$d/template.dat"; cp "$D/sff_off.nl" "$d/namelist.modem.nl" ;;
         hs_E) cp "$HS_E" "$d/model.rho"; cp "$D/cyl_sph_3per_E.dat" "$d/template.dat" ;;
