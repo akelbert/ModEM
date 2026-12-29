@@ -3,6 +3,7 @@ module field1d
 	! Implements 1D analytic forward modelling
 
   use utilities
+  use math_constants, only: ISIGN   ! the time convention, e^{ISIGN*i*omega*t}
   use polpak
   use griddef
   use sg_vector
@@ -322,7 +323,8 @@ subroutine rbsls0(lmax,z0,z,type,Rbl,Rblp)
             allocate(Rl(lmax), STAT=istat)
             call rrbessel(lmax,z,Rl)
             !write(*,*) 'Rl=',Rl
-            Sl = 1./ctwo*(exp(cone*z-dimag(z0))-exp(-cone*z-dimag(z0)))
+            ! sin(z), scaled by e^{-|Im z0|}: Im z0 has the sign of -ISIGN (kl)
+            Sl = 1./ctwo*(exp(cone*z-abs(dimag(z0)))-exp(-cone*z-abs(dimag(z0))))
             do l=1,lmax
                 Sl0=(2*l+1)/z0*Sl
                 Sl =Sl0*Rl(l)
@@ -334,8 +336,10 @@ subroutine rbsls0(lmax,z0,z,type,Rbl,Rblp)
         case(2)
 
             allocate(Rl(1), STAT=istat)
-            Sl=-cone*exp(cone*z+dimag(z0))
-            Rl(1)=(1./z)-cone
+            ! the decaying solution in e^{ISIGN*i*omega*t}: -s*i*e^{s*i*z}, s = -ISIGN
+            ! (h^(1)-type for ISIGN = -1, h^(2)-type for +1), scaled by e^{|Im z0|}
+            Sl=-(-ISIGN*cone)*exp((-ISIGN*cone)*z+abs(dimag(z0)))
+            Rl(1)=(1./z)-(-ISIGN*cone)
             do l=1,lmax
                 Sl0 = z0/(2*l+1)*Sl
                 Sl = Sl0*Rl(1)
@@ -372,8 +376,10 @@ subroutine rrbessel(lmax,z,Rl)
     ! the closed-form start R_1 = i + 1/z and is stable under upward recursion
     ! R_l = (2l-1)/z - 1/R_{l-1}. Verified against mpmath to ~1e-15 for
     ! |z|>=1e5, l<=300 (guard lmax <= |z|/100 keeps us in that regime).
-    if (abs(z) >= 1.0d5 .and. aimag(z) > 40.0d0 .and. dble(lmax) <= abs(z)/100.0d0) then
-        rl1 = dcmplx(0.0d0,1.0d0) + 1.0d0/z
+    ! (For ISIGN = +1, kl and z are the conjugates: Im z < 0, psi_l is h_l^(1)-
+    ! dominated, and R_1 = -i + 1/z; in general -ISIGN*Im z > 40, R_1 = -ISIGN*i + 1/z.)
+    if (abs(z) >= 1.0d5 .and. -ISIGN*aimag(z) > 40.0d0 .and. dble(lmax) <= abs(z)/100.0d0) then
+        rl1 = dcmplx(0.0d0,-ISIGN*1.0d0) + 1.0d0/z
         Rl(1) = rl1
         do l=2,lmax
             rl1 = (2*l-1)/z - 1.0d0/rl1
@@ -472,7 +478,7 @@ subroutine rbslprop(lmax,z0,phn0,phnp0,z,phn,phnp)
     !write(*,*) 'Sn0 type 1:',Sn0
     !write(*,*) 'Cn0 type 2:',Cn0
 
-    wr = -cmplx(0.,1.);
+    wr = -cmplx(0.,-ISIGN*1.);   ! the Wronskian of the (type 1, type 2) pair, e^{ISIGN*i*omega*t}
 
     do l = 1,lmax
         An(l) = (Cnp0(l)*phn0(l)-Cn0(l)*phnp0(l))*wr;
@@ -552,7 +558,7 @@ subroutine sourcePotential(earth,lmax,period,Rr,Rs,Tnr,Tnsp,Tnrp,Tns,Qn,Cn)
     omega = 2*pi/period
     do j = 1,Nl
         rl(j) = earth%r0 +1.0d0 - earth%layer(j) ! add one meter to r0 to make sure it's above the thinsheet
-        kl(j) = sqrt(cmplx(0.,1.)*omega*mu0*earth%sigma(j))
+        kl(j) = sqrt(cmplx(0.,-ISIGN*1.)*omega*mu0*earth%sigma(j))   ! k^2 = -ISIGN*i*omega*mu0*sigma
     end do
     rmax = earth%rmax + 1.0d0 ! add one meter to rmax to make sure the whole domain is included
 
@@ -688,7 +694,7 @@ subroutine sourcePotential(earth,lmax,period,Rr,Rs,Tnr,Tnsp,Tnrp,Tns,Qn,Cn)
     !in the air
     do i = 1,lmax
         rn0(i) = cmplx(1.0d0,0.0d0)
-        rnp0(i) = tnp(i)-cmplx(0.0d0,1.0d0)*omega*mu0*earth%tau
+        rnp0(i) = tnp(i)-cmplx(0.0d0,-ISIGN*1.0d0)*omega*mu0*earth%tau   ! the thin sheet, e^{ISIGN*i*omega*t}
     end do
 
     ! Q- and C-responses from the air-side logarithmic derivative at the
@@ -952,7 +958,7 @@ subroutine sourceField1d(earth,lmax,coeff,period,grid,H,E)
     mu0   = 1.256637e-6
     pi    = 3.14159265357898
     omega = 2*pi/period
-    iommu0 = dcmplx(0.0d0,1.0d0) * omega * mu0
+    iommu0 = dcmplx(0.0d0,-ISIGN*1.0d0) * omega * mu0   ! -ISIGN*i*omega*mu0 (Faraday)
 
     !-----------------------------------------------------------!
     !compute field components
@@ -1536,7 +1542,7 @@ subroutine surfaceField1d(earth,lmax,coeff,period,grid,Hsurf,Esurf)
     mu0    = 1.256637e-6
     pi     = 3.14159265357898
     omega  = 2*pi/period
-    iommu0 = dcmplx(0.0d0,1.0d0) * omega * mu0
+    iommu0 = dcmplx(0.0d0,-ISIGN*1.0d0) * omega * mu0   ! -ISIGN*i*omega*mu0 (Faraday)
 
     ! source potentials at the single surface radius r = R_earth
     Rr(1) = R0
