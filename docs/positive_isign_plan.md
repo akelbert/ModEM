@@ -47,6 +47,7 @@ I went through all 109 `ISIGN` uses in `f90/` and every `omega` / `cmplx(0,±1)`
 | P6 | `Primary1D.f90` 1497–1507 (`column_impedance`, `intrinsic_impedance`) | Hard-coded e^{−iωt}. It feeds only the boundary report (side errors, magnitudes), so the effect is cosmetic. | Use `-ISIGN` in both, for consistency; the report is unchanged either way |
 | P7 | `LWS` preset (`output_convention.f90` 254) | Labelled TIME_NEGATIVE; the coefficients are e^{+iωt} (the user's correction). | Relabel it TIME_POSITIVE (this is in the LWS plan already) |
 | P8 | `FWD/modelOperator3D.f90` `DiluSetUp` (MF, Cartesian; found by V2) | The ILU preconditioner's diagonal is `xXO − iωμ₀σ`, the operator's diagonal for ISIGN = −1 only (`Maxwell` uses `diag_sign = ISIGN`). At +1 MF converged slowly or not at all. | `xXO + ISIGN·iωμ₀σ` |
+| P9 | `Primary1D.f90` `fill_one` (the SFF primary on the ModEM grid; found by V4) | Converted the solver output to the `EGBERTKELBERT2012` preset's time convention (always e^{−iωt}) instead of the target's, and its 'modem' factor was a third hard-coded 1/(iωμ₀G). At +1 the primary came out in e^{−iωt}. | `st%target_conv` (time from ISIGN, P3); 1/(−ISIGN·iωμ₀G) |
 
 Not built, so not audited: the GPU maps (`cudaFortMap`, `hipFortMap`), `FWD_SPETSc2`, and `2D_MT`.
 `spOpTools` 2105 ("not sure ISIGN should be here"): it is consistent with the SP operator.
@@ -212,12 +213,16 @@ convention.
 | P6 `column_impedance`, `intrinsic_impedance`, `layer_up` | `d5cd86ca` | committed |
 | P7 LWS TIME_POSITIVE | `85976dab` | committed |
 | P8 MF `Dilu` preconditioner: `+ISIGN*i*omega*mu0*sigma` | `1b0f4096` | committed |
+| P9 `fill_one`: the target convention and 1/(−ISIGN·iωμ₀G) | `f9e3dbf3` | committed |
 | S1 recode | `6b20fe9a` | committed |
 | S2 recode; `native_convention` follows ISIGN | `17c7ceb2` | committed |
 | V1 Cartesian (gnu), MF/SP/SP2 serial and MPI | — | **12/12 PASS**: the −1 build byte-identical to `spherical-sff` |
 | V2 Cartesian (gnu), SP2 and SP | — | **PASS**: +1 data = −1 data exactly (0.0), `.esoln` = exact conj, the same iteration counts |
-| V2 Cartesian (gnu), MF | — | FAIL before P8 (7 % on the cylinder, 800 iterations); re-running with P8 |
-| V1 + V4 + V5 spherical, V3 + V6 (gnu) | — | running |
+| V2 Cartesian (gnu), MF | — | FAIL before P8 (7 % on the cylinder, 800 iterations); with P8 **23/23 PASS** (V1 and V2, exact) |
+| V1 spherical (gnu): s1, s1_mpi, s2, off, hs_E, tide, nest | — | **7/7 PASS** (byte-identical to `spherical-sff`, before P9) |
+| V4 spherical (gnu) | — | `off` (legacy BCs): **PASS, exact**. Every SFF case FAIL before P9: the +1 primary equalled the −1 primary. Re-running with P9 |
+| V5 (P5) | — | **4/4 PASS**: a file of the other convention is refused both ways; tags '+1' / none |
+| V3 + V6 (gnu) | — | running |
 
 Still to do: V3 (every data type, header ±), V6 (`-M`, `-T`, catches P2), V7 (adjoint matrix at +1),
 V8–V10, V13 (ifx), V12 (LWS); the global1d copies (`field1d.f90`, `field1d_s2.f90`,
