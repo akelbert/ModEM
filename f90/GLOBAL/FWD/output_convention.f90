@@ -70,7 +70,7 @@ module output_convention
     ! transform, same as any other non-native target.
     ! ==========================================================================
 
-    use math_constants, only: prec, PI, MU_0
+    use math_constants, only: prec, PI, MU_0, ISIGN
     use sg_vector, only: cvector
     use utilities, only: errStop
 
@@ -573,7 +573,7 @@ contains
     !     convention, only for target conventions with modem_normalize=.true.
     !===========================================================================
 
-    subroutine apply_modem_normalization(H, E, omega, d_air)
+    subroutine apply_modem_normalization(H, E, omega, d_air, time_sign)
         ! Rescales BOTH H and E (every component) by the single complex factor
         !     1 / (i * omega * mu0 * G),   G = (3/2) * sqrt(3/(4*pi)) * d_air,
         ! converting global1d's toroidal-potential ("unit external multipole")
@@ -598,13 +598,20 @@ contains
         ! d_air must be passed by the caller (from the grid: grid%r(1)*1e3 minus
         ! Earth radius r0), and omega=2*pi/period for the current period, since
         ! this module does not own the grid or the period loop.
+        ! time_sign (optional, default ISIGN): the time convention of H and E,
+        ! e^{time_sign*i*omega*t} -- ModEM's own (ISIGN) in Primary1D; FWD1D passes
+        ! that of its OUTPUT_CONVENTION, which the fields are already in
         type(cvector), intent(inout) :: H, E
         real(prec), intent(in)       :: omega, d_air
+        integer, intent(in), optional :: time_sign
         real(prec)                   :: G
         complex(prec)                :: factor
+        integer                      :: s
 
         G = 1.5_prec * sqrt(3.0_prec/(4.0_prec*PI)) * d_air
-        factor = 1.0_prec / dcmplx(0.0_prec, omega*MU_0*G)   ! 1/(i*omega*mu0*G)
+        s = ISIGN
+        if (present(time_sign)) s = time_sign
+        factor = 1.0_prec / dcmplx(0.0_prec, -s*omega*MU_0*G)   ! 1/(-s*i*omega*mu0*G), e^{s*i*omega*t}
 
         H%x = factor*H%x ; H%y = factor*H%y ; H%z = factor*H%z
         E%x = factor*E%x ; E%y = factor*E%y ; E%z = factor*E%z

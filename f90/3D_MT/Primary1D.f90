@@ -679,7 +679,8 @@ contains
           if (target_conv%modem_normalize) then
              d_air = grid%r(1)*1.0d3 - earth%r0
              Gnorm = 1.5d0 * sqrt(3.0d0/(4.0d0*PI)) * d_air
-             msfac = 1.0d0 / dcmplx(0.0d0, (2.0d0*PI/T(i))*MU_0*Gnorm)
+             ! 1/(-ISIGN*i*omega*mu0*G): E = -ISIGN*i*omega*mu0*(...) in e^{ISIGN*i*omega*t}
+             msfac = 1.0d0 / dcmplx(0.0d0, -ISIGN*(2.0d0*PI/T(i))*MU_0*Gnorm)
              Hsurf = msfac*Hsurf; Esurf = msfac*Esurf
           end if
        end if
