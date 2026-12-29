@@ -69,8 +69,12 @@ cmpdat() {  # cmpdat <a.dat> <b.dat> <tol>: 0 if within tol
     "$PY" "$T/compare_dat.py" "$1" "$2" --tol "$3" > "$1.cmp" 2>&1
 }
 maxrel() { grep -E "GATE|max" "$1.cmp" | tail -1 | tr -s ' \t' ' ' | cut -c1-120; }
-iters() {  # the iteration count of every solve; under MPI per node (node[k]:), in each node's order
-    grep 'finished solving:' "$1" | awk '{p = ($1 ~ /^node/) ? $1 : ""; for (i = 1; i < NF; i++) if ($i == "solving:") print p $(i+1)}'         | sort -s -t: -k1,1 | tr '\n' ' '
+iters() {  # the iteration count of every solve, in order; under MPI the workers take the
+           # solves as they come free, so the counts are sorted (the multiset is compared)
+    local c
+    c=$(grep 'finished solving:' "$1" | awk '{for (i = 1; i < NF; i++) if ($i == "solving:") print $(i+1)}')
+    if grep -q '^node\[' "$1"; then c=$(echo "$c" | sort -n); fi
+    echo $c
 }
 
 t0=$(date +%s)
