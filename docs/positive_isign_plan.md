@@ -46,6 +46,7 @@ I went through all 109 `ISIGN` uses in `f90/` and every `omega` / `cmplx(0,±1)`
 | P5 | `.esoln` and `.rhs` files | They carry no time-convention tag. A file written by a −1 build and read by a +1 build is silently wrong: nested BCs, `-E` primaries, and the `-A L/P/S` inputs. | Write `ISIGN` into the `.esoln`/`.rhs` header (the `.esoln` already has header tags, T8.2). On reading, a tag ≠ ISIGN stops the run with a clear message (no conjugation); regenerate the file with the current build. A file without a tag is −1 (all existing files). |
 | P6 | `Primary1D.f90` 1497–1507 (`column_impedance`, `intrinsic_impedance`) | Hard-coded e^{−iωt}. It feeds only the boundary report (side errors, magnitudes), so the effect is cosmetic. | Use `-ISIGN` in both, for consistency; the report is unchanged either way |
 | P7 | `LWS` preset (`output_convention.f90` 254) | Labelled TIME_NEGATIVE; the coefficients are e^{+iωt} (the user's correction). | Relabel it TIME_POSITIVE (this is in the LWS plan already) |
+| P8 | `FWD/modelOperator3D.f90` `DiluSetUp` (MF, Cartesian; found by V2) | The ILU preconditioner's diagonal is `xXO − iωμ₀σ`, the operator's diagonal for ISIGN = −1 only (`Maxwell` uses `diag_sign = ISIGN`). At +1 MF converged slowly or not at all. | `xXO + ISIGN·iωμ₀σ` |
 
 Not built, so not audited: the GPU maps (`cudaFortMap`, `hipFortMap`), `FWD_SPETSc2`, and `2D_MT`.
 `spOpTools` 2105 ("not sure ISIGN should be here"): it is consistent with the SP operator.
@@ -210,9 +211,13 @@ convention.
 | P5 `.esoln`/`.rhs` tag (+1 only), refused on mismatch | `4a8a6111` | committed |
 | P6 `column_impedance`, `intrinsic_impedance`, `layer_up` | `d5cd86ca` | committed |
 | P7 LWS TIME_POSITIVE | `85976dab` | committed |
+| P8 MF `Dilu` preconditioner: `+ISIGN*i*omega*mu0*sigma` | `1b0f4096` | committed |
 | S1 recode | `6b20fe9a` | committed |
 | S2 recode; `native_convention` follows ISIGN | `17c7ceb2` | committed |
-| V1 + V2 Cartesian (gnu), V1 + V4 + V5 spherical (gnu) | — | running |
+| V1 Cartesian (gnu), MF/SP/SP2 serial and MPI | — | **12/12 PASS**: the −1 build byte-identical to `spherical-sff` |
+| V2 Cartesian (gnu), SP2 and SP | — | **PASS**: +1 data = −1 data exactly (0.0), `.esoln` = exact conj, the same iteration counts |
+| V2 Cartesian (gnu), MF | — | FAIL before P8 (7 % on the cylinder, 800 iterations); re-running with P8 |
+| V1 + V4 + V5 spherical, V3 + V6 (gnu) | — | running |
 
 Still to do: V3 (every data type, header ±), V6 (`-M`, `-T`, catches P2), V7 (adjoint matrix at +1),
 V8–V10, V13 (ifx), V12 (LWS); the global1d copies (`field1d.f90`, `field1d_s2.f90`,
