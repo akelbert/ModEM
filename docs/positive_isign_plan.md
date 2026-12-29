@@ -48,14 +48,18 @@ I went through all 109 `ISIGN` uses in `f90/` and every `omega` / `cmplx(0,±1)`
 | P7 | `LWS` preset (`output_convention.f90` 254) | Labelled TIME_NEGATIVE; the coefficients are e^{+iωt} (the user's correction). | Relabel it TIME_POSITIVE (this is in the LWS plan already) |
 | P8 | `FWD/modelOperator3D.f90` `DiluSetUp` (MF, Cartesian; found by V2) | The ILU preconditioner's diagonal is `xXO − iωμ₀σ`, the operator's diagonal for ISIGN = −1 only (`Maxwell` uses `diag_sign = ISIGN`). At +1 MF converged slowly or not at all. | `xXO + ISIGN·iωμ₀σ` |
 | P9 | `Primary1D.f90` `fill_one` (the SFF primary on the ModEM grid; found by V4) | Converted the solver output to the `EGBERTKELBERT2012` preset's time convention (always e^{−iωt}) instead of the target's, and its 'modem' factor was a third hard-coded 1/(iωμ₀G). At +1 the primary came out in e^{−iωt}. | `st%target_conv` (time from ISIGN, P3); 1/(−ISIGN·iωμ₀G) |
+| P10 | `DataIO_ASCII.f90`, the PHS components (write and read; found by V3) | The file phase was +phase when the block is conjugated and −phase otherwise: header·phase only for ISIGN = −1. The +1 build wrote the opposite phase for the same header. | −ISIGN·phase when conjugated, ISIGN·phase otherwise (the conjugation is unchanged) |
+| P11 | `DataFunc.f90`, the linearized Phase_Tensor (found by V6) | PT = ISIGN·X⁻¹Y and the functional is Re(c dZ), so ∂/∂Y needs c = −ISIGN·i·(…); the eight dy coefficients had +i·(…). | `dcmplx(R_ZERO, -ISIGN*(…))` |
 
 Not built, so not audited: the GPU maps (`cudaFortMap`, `hipFortMap`), `FWD_SPETSc2`, and `2D_MT`.
 `spOpTools` 2105 ("not sure ISIGN should be here"): it is consistent with the SP operator.
 
-**Phases are convention-independent.** ModEM computes the phase as ISIGN·arg(Z_ISIGN), which
-equals arg(Z₊) for either sign. So phase data in a file are the e^{+iωt} phase under any ISIGN and
-any header sign. They should not change when ISIGN is flipped; V3 checks this. (The header sign
-of a real-valued block has no effect, as for every real type.)
+**Phases (corrected by V3).** Internally ModEM computes the phase as ISIGN·arg(Z_ISIGN) =
+arg(Z₊), the same for either ISIGN. In a file, a phase is arg Z in the block's header
+convention: header·arg(Z₊). So the same header gives the same phases under either ISIGN, and
+a + header and a − header give opposite phases. `DataIO_ASCII` had the file sign hard-coded for
+ISIGN = −1 (P10). The phase tensor is written as computed, convention-independent, whatever the
+header.
 
 ## 2. The validation set
 
@@ -214,6 +218,8 @@ convention.
 | P7 LWS TIME_POSITIVE | `85976dab` | committed |
 | P8 MF `Dilu` preconditioner: `+ISIGN*i*omega*mu0*sigma` | `1b0f4096` | committed |
 | P9 `fill_one`: the target convention and 1/(−ISIGN·iωμ₀G) | `f9e3dbf3` | committed |
+| P10 `DataIO_ASCII` phase sign | `449357f9` | committed |
+| P11 Phase_Tensor d/dY | `89f332cb` | committed |
 | S1 recode | `6b20fe9a` | committed |
 | S2 recode; `native_convention` follows ISIGN | `17c7ceb2` | committed |
 | V1 Cartesian (gnu), MF/SP/SP2 serial and MPI | — | **12/12 PASS**: the −1 build byte-identical to `spherical-sff` |
@@ -222,7 +228,9 @@ convention.
 | V1 spherical (gnu): s1, s1_mpi, s2, off, hs_E, tide, nest | — | **7/7 PASS** (byte-identical to `spherical-sff`, before P9) |
 | V4 spherical (gnu) | — | `off` (legacy BCs): **PASS, exact**. Every SFF case FAIL before P9: the +1 primary equalled the −1 primary. Re-running with P9 |
 | V5 (P5) | — | **4/4 PASS**: a file of the other convention is refused both ways; tags '+1' / none |
-| V3 + V6 (gnu) | — | running |
+| V3 (gnu), before P10 | — | every complex type, ρ and the phase tensor: +1 = −1 exactly; the phases opposite (P10) |
+| V6 (gnu), before P11 | — | `-M`: all equal except the phases (P10) and the phase tensor, 30–70 % (P11). `-T` of Off_Diagonal_Rho_Phase and Phase_Tensor stops with NaNs in the adjoint source **in `spherical-sff` too**: a pre-existing bug, not ISIGN; V6 `-T` now uses the complex types |
+| V3 + V6 (gnu) with P10, P11; V4 with P9 | — | running |
 
 Still to do: V3 (every data type, header ±), V6 (`-M`, `-T`, catches P2), V7 (adjoint matrix at +1),
 V8–V10, V13 (ifx), V12 (LWS); the global1d copies (`field1d.f90`, `field1d_s2.f90`,
