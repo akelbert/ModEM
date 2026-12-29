@@ -1878,12 +1878,14 @@ contains
     else
        call sourceField1d_s2(st%earth,st%lmax,c,st%Tsolve(iTx),st%ggrid,st%h1d,st%e1d)
     end if
-    call primary1d_native_to_modem(st%e1d, eMT, st%native, EGBERTKELBERT2012)
+    ! into ModEM's convention, e^{ISIGN*i*omega*t} (st%target_conv's time, P3); only the
+    ! time convention of the target is used here
+    call primary1d_native_to_modem(st%e1d, eMT, st%native, st%target_conv)
     if (st%target_conv%modem_normalize) then
        ! apply_modem_normalization's factor; d_air as in FWD1D
        d_air = st%ggrid%r(1)*1.0d3 - st%earth%r0
        Gnorm = 1.5_prec * sqrt(3.0_prec/(4.0_prec*PI)) * d_air
-       factor = 1.0_prec / dcmplx(0.0_prec, (2.0d0*PI/st%Tsolve(iTx))*MU_0*Gnorm)
+       factor = 1.0_prec / dcmplx(0.0_prec, -ISIGN*(2.0d0*PI/st%Tsolve(iTx))*MU_0*Gnorm)   ! 1/(-ISIGN*i*omega*mu0*G)
        eMT%x = factor*eMT%x ; eMT%y = factor*eMT%y ; eMT%z = factor*eMT%z
     end if
     ! east-west edges on a pole row have no length: not unknowns
