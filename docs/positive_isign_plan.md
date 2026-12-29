@@ -196,3 +196,25 @@ convention.
 6. **Decide what goes back to `spherical-sff`:**
    - P1–P5 and the S1/S2 recode: these are neutral at −1 and make the code correct at +1.
    - P2 (and P1) also concern upstream, as latent bugs under ISIGN = +1.
+
+## 5. Progress
+
+| Step | Commit | Status |
+|---|---|---|
+| Drivers: `testing/isign/validate_isign.sh` (Cartesian V1, V2), `validate_isign_sph.sh` (spherical V1, V4, V5); `esoln_blocks.py close --conj` | `9d1ff05b`, `9b9b4bba` | written |
+| 1. Confirm P1: V2 on the flip alone (SP2, gnu) | — | **confirmed**: data off by 22 % (halfspace) and 26 % (cylinder), different iteration counts, `.esoln` ≠ conj |
+| P1 `WSfwd1Dmod`/`WSfwd2Dmod`: `-ISIGN*Omue` | `07e46616` | committed |
+| P2 `DataFunc` phase derivative: `-ISIGN*i` | `d7f08620` | committed |
+| P3 `primary1d_resolve_conventions`: target time from ISIGN | `e8e63175` | committed |
+| P4 msfac, `apply_modem_normalization` (optional `time_sign`, default ISIGN) | `8961d956` | committed |
+| P5 `.esoln`/`.rhs` tag (+1 only), refused on mismatch | `4a8a6111` | committed |
+| P6 `column_impedance`, `intrinsic_impedance`, `layer_up` | `d5cd86ca` | committed |
+| P7 LWS TIME_POSITIVE | `85976dab` | committed |
+| S1 recode | (S1 commit) | committed |
+| S2 recode; `native_convention` follows ISIGN | `17c7ceb2` | committed |
+| V1 + V2 Cartesian (gnu), V1 + V4 + V5 spherical (gnu) | — | running |
+
+Still to do: V3 (every data type, header ±), V6 (`-M`, `-T`, catches P2), V7 (adjoint matrix at +1),
+V8–V10, V13 (ifx), V12 (LWS); the global1d copies (`field1d.f90`, `field1d_s2.f90`,
+`output_convention.f90`) and FWD1D's `apply_modem_normalization` call (pass the
+OUTPUT_CONVENTION's time sign).
