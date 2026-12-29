@@ -14,7 +14,9 @@
 #       P vs M in each build: the complex types conjugated, the real types (rho, phase,
 #       phase tensor) equal, within 1e-10
 #   V6  -M with dm (the cylinder's 10 % perturbation) on P: plus vs minus within 1e-10;
-#       -T with the plus -F data on P: the two gradients (models) within 1e-10
+#       -T with the plus -F data on P, its complex types only (-T of Off_Diagonal_Rho_Phase and
+#       Phase_Tensor stops with NaNs in the adjoint source in spherical-sff too, a separate bug):
+#       the two gradients (models) within 1e-10
 # Results: <root>/<tc>/results_types.tsv; exit 1 if any FAIL.
 set -u
 TC=$1; mkdir -p "$2"; ROOT=$(cd "$2" && pwd)
@@ -96,7 +98,22 @@ for f in $FORMS; do
         echo "##### V6 ($f): -M and -T"
         dat=$W/$f/plus/FP/out.dat
         [ -s "$dat" ] || { rec FAIL V6 "$f" "no plus -F data ($dat): run V3 first"; continue; }
-        cp "$dat" "$I/d.dat"   # ModEM file names are character(80): relative names only
+        # ModEM file names are character(80): relative names only. The complex blocks only.
+        "$PY" - "$dat" "$I/d.dat" <<'EOF'
+import sys
+out, keep, blk = [], True, []
+def flush():
+    if blk and keep:
+        out.extend(blk)
+for ln in open(sys.argv[1]).read().split('\n'):
+    if ln.startswith('#') and blk and not blk[-1].startswith('#'):
+        flush(); blk = []
+    blk.append(ln)
+    if ln.startswith('>') and len([l for l in blk if l.startswith('>')]) == 1:
+        keep = ln.split()[1] not in ('Off_Diagonal_Rho_Phase', 'Phase_Tensor')
+flush()
+open(sys.argv[2], 'w', newline='\n').write('\n'.join(out).rstrip('\n') + '\n')
+EOF
         for tree in plus minus; do
             job "$W/$f/$tree/M" "$(exe $tree $f)" -M cyl.rho dm.rho P.dat jm.dat fwd.ctrl &
             job "$W/$f/$tree/T" "$(exe $tree $f)" -T cyl.rho d.dat jtd.rho fwd.ctrl &

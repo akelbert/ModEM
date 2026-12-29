@@ -5,8 +5,9 @@
 
 Data are matched on (type, period, site, component). Per (type, component): max |a - b| over
 the max |b| of that component (complex types: a and b complex; real types: the value). With
---conj, the complex values of b are conjugated first (b in the other time convention); real
-types are compared as they are (their values do not depend on the convention).
+--conj, b is taken to the other time convention first: complex values conjugated, phases
+(PHS*) negated (a phase is arg Z in the file's convention); the other real values (apparent
+resistivity, the phase tensor) are compared as they are.
 Prints one line per (type, component) and a summary line; exit 0 if all within tol.
 """
 import argparse
@@ -55,6 +56,8 @@ def main():
         va = A[k][0]
         if o.conj and cplx:
             vb = vb.conjugate()
+        elif o.conj and k[3].startswith('PHS'):
+            vb = -vb
         g = groups.setdefault((k[0], k[3]), [0.0, 0.0])
         g[0] = max(g[0], abs(va - vb)); g[1] = max(g[1], abs(vb))
     worst, bad = 0.0, 0
