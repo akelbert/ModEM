@@ -36,6 +36,7 @@ PY=${PY:-$(command -v python3 || command -v python)}
 NP=${NP:-3}
 STAGES=${STAGES:-build regress nest nml M S mix adj}
 FORMS="SP2 SP MF"
+ORIGPATH=$PATH
 if [ "$TC" = intel ]; then
     EXT=.exe
     IMPI="/c/Program Files (x86)/Intel/oneAPI/mpi/latest"
@@ -91,9 +92,16 @@ if has build && [ "${SKIP_BUILD:-0}" != 1 ]; then
             FORM=$f bash "$T/build_gnu.sh" "$src" "$ROOT/$tree" $cfg > "$W/build_${tree}_${f}_$cfg.log" 2>&1
         else
             local bat="$W/b_${tree}_${f}_$cfg.bat"
-            printf '@echo off\r\nset "FORM=%s"\r\ncall "%s" "%s" "%s" %s\r\n' "$f" \
-                "$(cygpath -w "$T/build_intel.bat")" "$(cygpath -w "$src")" "$(cygpath -w "$ROOT/$tree")" "$cfg" > "$bat"
-            ( cd "$W" && cmd //c ".\\$(basename "$bat")" ) > "$W/build_${tree}_${f}_$cfg.log" 2>&1
+            # the MSVC and oneAPI environments explicitly: build_intel.bat skips them when ifx and
+            # a `link` (Git's) are already on PATH, as they are when called from this script
+            { printf '@echo off\r\n'
+              printf 'call "C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\r\n'
+              printf 'call "C:\\Program Files (x86)\\Intel\\oneAPI\\compiler\\latest\\env\\vars.bat" intel64 >nul\r\n'
+              printf 'call "C:\\Program Files (x86)\\Intel\\oneAPI\\mpi\\latest\\env\\vars.bat" >nul\r\n'
+            } > "$bat"
+            printf 'set "FORM=%s"\r\ncall "%s" "%s" "%s" %s\r\n' "$f" \
+                "$(cygpath -w "$T/build_intel.bat")" "$(cygpath -w "$src")" "$(cygpath -w "$ROOT/$tree")" "$cfg" >> "$bat"
+            ( cd "$W" && PATH="$ORIGPATH" cmd //c ".\\$(basename "$bat")" ) > "$W/build_${tree}_${f}_$cfg.log" 2>&1
         fi
         if [ -f "$x" ]; then rec PASS build "$tree $f $cfg" "$(basename "$x")"
         else rec FAIL build "$tree $f $cfg" "no executable (see $W/build_${tree}_${f}_$cfg.log)"; fi
@@ -141,10 +149,14 @@ if has regress; then
                 if [ ! -s "$a/out.dat" ]; then rec FAIL regress "$f $mode $m" "fixed run failed ($a/run.log)"; continue; fi
                 if [ ! -s "$b/out.dat" ]; then rec FAIL regress "$f $mode $m" "pristine run failed ($b/run.log)"; continue; fi
                 if [ $m = cyl10 ]; then
-                    if cmp -s "$a/out.dat" "$b/out.dat"; then rec INFO regress "$f $mode $m" "identical (#4 was expected to change it by ~1e-8)"
-                    elif cmpdat "$a/out.dat" "$b/out.dat" 1e-6; then rec PASS regress "$f $mode $m" "within 1e-6 (#4): $(maxrel "$a/out.dat")"
-                    else rec FAIL regress "$f $mode $m" "differs beyond 1e-6: $(maxrel "$a/out.dat")"; fi
-                    if cmpdat "$a/out.dat" "$W/regress/fixed/$f-$mode/cyl/out.dat" 1e-6; then rec PASS regress "$f $mode cyl10_vs_loge" "within 1e-6: $(maxrel "$a/out.dat")"
+                    # #4: the gate is the LOG10 copy against the LOGE model (the fixed code: the same
+                    # data); fixed vs pristine differs by the solver tolerance (the 1e-8 model error
+                    # changes the iterations), informational
+                    cmpdat "$a/out.dat" "$b/out.dat" 1e-6
+                    rec INFO regress "$f $mode $m" "fixed vs pristine (#4): $(maxrel "$a/out.dat")"
+                    cmpdat "$b/out.dat" "$W/regress/pristine/$f-$mode/cyl/out.dat" 1e-10
+                    rec INFO regress "$f $mode pristine_cyl10_vs_loge" "$(maxrel "$b/out.dat")"
+                    if cmpdat "$a/out.dat" "$W/regress/fixed/$f-$mode/cyl/out.dat" 1e-10; then rec PASS regress "$f $mode cyl10_vs_loge" "within 1e-10: $(maxrel "$a/out.dat")"
                     else rec FAIL regress "$f $mode cyl10_vs_loge" "$(maxrel "$a/out.dat")"; fi
                 else
                     local_note="$(grep -c . "$a/out.dat") lines"
