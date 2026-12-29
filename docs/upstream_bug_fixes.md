@@ -36,6 +36,7 @@ To carry a fix over:
 | 13 | `deall_sensMatrix` loops over `dm` with unset bounds: ifx crashes in the cleanup of `-S` | `48422788` | pure | present |
 | 14 | MF: an interior source on the boundary edges is kept in the reduced system: `Jmult` is wrong (the 0.3 % MF `-A J` asymmetry), and an SFF solve stalls | `051a0510` | pure | present |
 | 15 | MF `BICG`: a solve that never improves on its start returns x = 0, and reads `rerr(0)` | `ec6bb908` | pure | present |
+| 16 | Real data (`Off_Diagonal_Rho_Phase`, `Phase_Tensor`) are written with a wrong format and azimuth order: ModEM reads its own files with Hx = Hy, and `-T` gives NaN | `6e0aa26e` | pure | present |
 
 ### 1. The grid as read from a model file has no origin
 
@@ -262,6 +263,25 @@ To carry a fix over:
 - **Fix:** `xmin = x` before the loop; report the smallest residual as `rnormin/bnorm`.
 - **Checks:** whenever an iteration improves (`imin` >= 1), `rnormin/bnorm` equals `rerr(imin)`
   exactly: Cartesian MF `-F` on the cylinder is byte-identical, same iterations and memory.
+
+### 16. Real data are written with a wrong format and azimuth order
+
+- **File:** `f90/3D_MT/DataIO_ASCII.f90` (the writer of `Off_Diagonal_Rho_Phase` and
+  `Phase_Tensor`).
+- **Bug:** the format `'(a8,3es15.6,4f9.3)'` has three `es` fields for two values (value,
+  error), so the Hx azimuth was written into the third. The azimuths were also written as Hx,
+  Ex, Hy, Ey, while the header and the reader have Hx, Hy, Ex, Ey. With the default azimuths
+  (0, 90, 0, 90) a predicted file reads back as Hx = Hy = 0 and Ex = Ey = 90, so the horizontal
+  B matrix at every site is singular (`dataResp`, `BB(1,1) = BB(2,2)/det`).
+- **Who is affected:** anyone who reads real data that ModEM wrote: `-T` on a `-F` result, or an
+  inversion of synthetic data of these types. The adjoint source is NaN ("b in BICG contains
+  NaNs") and `-T` exits with no output. Files written by other tools are read correctly. In
+  files written before the fix, the HyAzi and ExAzi columns hold Ex and Hy.
+- **Fix:** `'(a8,2es15.6,4f9.3)'`, and the azimuths in the order Hx, Hy, Ex, Ey.
+- **Checks:** found with a `-ffpe-trap=invalid` build. On `develop-fixes` (gfortran, SP2): `-F`
+  on the cylinder writes `0 90 0 90`, and `-T` on its output runs for all five MT data types,
+  with every adjoint solve converged and a finite, nonzero Jᵀd in every cell (before: NaN for
+  the two real types).
 
 ## ModEM-global1d (`upstream/global1d`) and ModEM-global
 
