@@ -4,7 +4,9 @@
 # coordinates (spherical with the default SFF and with SFF = .false.) x serial and MPI.
 #   run_adjoint_matrix.sh <buildroot>            (gnu + OpenMPI, WSL)
 #   TC=intel run_adjoint_matrix.sh <buildroot>   (ifx + Intel MPI, Git Bash)
-#   FORMS="SP2 SP MF" (default) and NP=3 (default) choose the formulations and the MPI ranks.
+#   FORMS="SP2 SP MF" (default) and NP=3 (default) choose the formulations and the MPI ranks;
+#   CONFIGS="cart:cart sph:on sph:off" (default) the coordinate configurations (CONFIGS=cart:cart
+#   for a build without the spherical code, e.g. upstream develop).
 # Builds: <buildroot>/<tc>-[mf-|sp-]<cart|sph>[-mpi] (testing/SFF/build_gnu.sh and
 # build_intel.bat with FORM=MF|SP|SP2). The cylinder model and the reduced data (2 periods,
 # 11 sites), as in Step 6. Per configuration:
@@ -34,6 +36,8 @@ TESTDATA=${TESTDATA:-$REPO/debug-serial/CylinderModel}
 TC=${TC:-gnu}
 FORMS=${FORMS:-SP2 SP MF}
 NP=${NP:-3}
+CONFIGS=${CONFIGS:-cart:cart sph:on sph:off}
+COORDS=$(for cv in $CONFIGS; do echo "${cv%:*}"; done | sort -u)
 if [ "$TC" = intel ]; then
     S=$B/adjmat-intel; EXT=.exe
     IMPI="/c/Program Files (x86)/Intel/oneAPI/mpi/latest"
@@ -84,7 +88,7 @@ for c in sph cart; do
 done
 cd "$S"
 # synthetic data (2 % errors and noise), from the SP2 serial forward on each cylinder
-for c in sph cart; do
+for c in $COORDS; do
     W=$S/syn_$c; rm -rf "$W"; mkdir -p "$W"; cp in/* "$W/"
     ( cd "$W" && "$(exe SP2 $c)" -F cyl_$c.rho red_$c.dat pred.dat pred.esoln fwd.ctrl > run.log 2>&1 ) \
         || { echo "syn_$c: the forward run FAILED (see $W/run.log)"; exit 1; }
@@ -147,7 +151,7 @@ config() {  # config <form> <cart|sph> <on|off|cart> <ser|mpi>: one full set of 
 
 echo "##### runs (status form config mode test: value1 value2 rel note)"
 for f in $FORMS; do
-    for cv in cart:cart sph:on sph:off; do
+    for cv in $CONFIGS; do
         c=${cv%:*}; v=${cv#*:}
         if ! prep $f $c $v; then
             record $f ${c}_$v prep inputs "$(st FAIL "the random inputs were not made (see $S/$f/${c}_$v/prep)")"
