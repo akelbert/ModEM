@@ -5,9 +5,10 @@
       the header's 20-character version field (the tag); with `expected`, PASS/FAIL
   esoln_blocks.py same <a> <b> <label>
       the same grid and the same field blocks, byte for byte; the tags may differ
-  esoln_blocks.py close <a> <b> <tol> <label>
+  esoln_blocks.py close <a> <b> <tol> <label> [--conj]
       the same grid and blocks, and the fields agree: max |a-b| / max |b| <= tol for
-      every component of every block (all-zero components skipped)
+      every component of every block (all-zero components skipped); with --conj, conj(a)
+      is compared with b (a field of the other time convention, ISIGN)
   esoln_blocks.py concat <all> <label> <part> [<part> ...]
       the parts (split files, esoln_output = 'PER_PERIOD' or 'PER_PERIOD_MODE') have the
       grid of <all>, and their field blocks, in the order given, are the blocks of <all>
@@ -85,6 +86,7 @@ def main(argv):
     if cmd == 'close':
         import numpy as np
         a, b, tol, label = argv[2], argv[3], float(argv[4]), argv[5]
+        conj = '--conj' in argv[6:]
         ra, rb = records(a), records(b)
         if header(ra)[1:] != header(rb)[1:] or ra[1:4] != rb[1:4]:
             print(f'FAIL  {label}: the files are on different grids or hold different blocks')
@@ -93,10 +95,12 @@ def main(argv):
         for x, y in zip(blocks(ra), blocks(rb)):
             for cx, cy in zip(x[1:], y[1:]):
                 u, v = np.frombuffer(cx, dtype='<c16'), np.frombuffer(cy, dtype='<c16')
+                if conj:
+                    u = np.conj(u)
                 if np.abs(v).max() > 0:
                     r = max(r, np.abs(u - v).max() / np.abs(v).max())
         ok = r <= tol
-        print(f"{'PASS' if ok else 'FAIL'}  {label}: max |dE|/max|E| per component = {r:.2e} (tol {tol:g})")
+        print(f"{'PASS' if ok else 'FAIL'}  {label}: max |{'conj(a)' if conj else 'a'}-b|/max|b| per component = {r:.2e} (tol {tol:g})")
         return 0 if ok else 1
     if cmd == 'concat':
         allf, label, parts = argv[2], argv[3], argv[4:]
