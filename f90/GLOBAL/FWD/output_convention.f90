@@ -250,8 +250,9 @@ module output_convention
     !type(output_convention_t), parameter :: LWS = output_convention_t( &
     !    'LWS', TIME_NEGATIVE, NORM_FULL, .false., THETA_COLAT, R_UP, 'E', .false., RADIAL_POTENTIAL)
     !  - MT grid convention best for computing the primary fields with ModEM
+     ! the LWS source coefficients are authored in e^{+i*omega*t}
      type(output_convention_t), parameter :: LWS = output_convention_t( &
-        'LWS', TIME_NEGATIVE, NORM_FULL, .false., THETA_LAT, R_DOWN, 'E', .false., RADIAL_POTENTIAL)
+        'LWS', TIME_POSITIVE, NORM_FULL, .false., THETA_LAT, R_DOWN, 'E', .false., RADIAL_POTENTIAL)
 
 contains
 
