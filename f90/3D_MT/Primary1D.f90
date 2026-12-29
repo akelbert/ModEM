@@ -1502,7 +1502,8 @@ contains
   function intrinsic_impedance(sigma, omega) result(z)
     real(8), intent(in) :: sigma, omega
     complex(8)          :: z
-    z = dcmplx(0.0d0, omega*MU_0) / sqrt(dcmplx(0.0d0, omega*MU_0*sigma))
+    ! e^{ISIGN*i*omega*t}: Z = -ISIGN*i*omega*mu0 / k, k = sqrt(-ISIGN*i*omega*mu0*sigma)
+    z = dcmplx(0.0d0, -ISIGN*omega*MU_0) / sqrt(dcmplx(0.0d0, -ISIGN*omega*MU_0*sigma))
   end function intrinsic_impedance
 
   ! * the impedance at the top of a layer (sigma, thickness h) over zb;
@@ -1511,8 +1512,9 @@ contains
     complex(8), intent(in) :: zb
     real(8), intent(in)    :: sigma, h, omega
     complex(8)             :: z, k, zeta, t, th
-    k    = sqrt(dcmplx(0.0d0, omega*MU_0*sigma))
-    zeta = dcmplx(0.0d0, omega*MU_0) / k
+    ! e^{ISIGN*i*omega*t}, as intrinsic_impedance
+    k    = sqrt(dcmplx(0.0d0, -ISIGN*omega*MU_0*sigma))
+    zeta = dcmplx(0.0d0, -ISIGN*omega*MU_0) / k
     if (real(k)*h > 300.0d0) then
        th = (1.0d0, 0.0d0)
     else
