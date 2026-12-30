@@ -12,8 +12,16 @@ module math_constants
   real (kind=prec), parameter	 :: PI = 3.14159265357898_prec
   real (kind=prec), parameter	 :: MU_0 = PI*.0000004_prec
 
-  ! Important: sign convention used throughout the program
+  ! Important: sign convention used throughout the program: the time factor
+  ! is exp(ISIGN*i*omega*t). -1 by default; the CMake option -DISIGN_PLUS=ON
+  ! builds +1 (the preprocessor symbol ISIGN_PLUS). The two builds' .esoln
+  ! files are tagged and refused by the other; data files carry their own
+  ! convention in the header and are converted on read and write.
+#ifdef ISIGN_PLUS
+  integer, parameter             :: ISIGN = +1
+#else
   integer, parameter             :: ISIGN = -1
+#endif
 
   ! Conductivity of the air for computational purposes
   real (kind=prec), parameter	 :: SIGMA_AIR = 1.0e-10

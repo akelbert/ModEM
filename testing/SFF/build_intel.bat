@@ -8,6 +8,8 @@ rem FORM=MF/SP/SP2 (environment; default SP2) picks the forward formulation; MF 
 rem build into <build root>\intel-<mf/sp>-<config>\ (Mod3DMT_MF.exe, Mod3DMT_SP.exe, ...).
 rem FORM=MFG is MF with the generic operator in grid elements (-DMF_GENERIC=ON), into
 rem <build root>\intel-mfg-<config>\ (spherical MF uses it always).
+rem ISIGN=+1 (environment) builds the time convention exp(+i omega t) (-DISIGN_PLUS=ON);
+rem the default -1 passes -DISIGN_PLUS=OFF, so a reused build directory is never left at +1.
 rem Requires Intel oneAPI (setvars.bat) and Visual Studio 2022 (bundled CMake + Ninja).
 setlocal
 rem Environment: MSVC linker (vcvars64), then the ifx and Intel MPI component scripts.
@@ -33,6 +35,13 @@ if /i "%FORM%"=="SP" set "FTAG=sp-"
 set "FFORM=%FORM%"
 set "GEN="
 if /i "%FORM%"=="MFG" (set "FTAG=mfg-" & set "FFORM=MF" & set "GEN=-DMF_GENERIC=ON")
+if not defined ISIGN set "ISIGN=-1"
+set "ISIGNOPT="
+if "%ISIGN%"=="+1" set "ISIGNOPT=-DISIGN_PLUS=ON"
+if "%ISIGN%"=="1" set "ISIGNOPT=-DISIGN_PLUS=ON"
+if "%ISIGN%"=="-1" set "ISIGNOPT=-DISIGN_PLUS=OFF"
+if not defined ISIGNOPT (echo ERROR: ISIGN must be +1 or -1 & exit /b 1)
+set "GEN=%GEN% %ISIGNOPT%"
 
 :loop
 if "%~1"=="" goto :done

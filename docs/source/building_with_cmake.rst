@@ -274,6 +274,29 @@ above, in order to fully build the experimental version, you must also pass the
    $ make
 
 
+Choosing the Time Convention
+============================
+
+ModEM's time factor is ``exp(ISIGN*i*omega*t)``. By default ``ISIGN = -1``. To
+build the code in ``exp(+i*omega*t)`` instead (for example, for external source
+coefficients that assume it), pass ``ISIGN_PLUS``:
+
+.. code-block:: bash
+
+   $ cmake .. -DISIGN_PLUS=on
+
+Every run prints ``Time convention: ISIGN = +1`` or ``-1``.
+
+* **Data files:** they state their own convention in the header
+  (``exp(+i\omega t)`` or ``exp(-i\omega t)``), and ModEM converts them on read
+  and write, so the same data files work with either build.
+* **EM solution files** (``.esoln``, ``.rhs``): the ``+1`` build tags them, and a
+  build of the other convention refuses them.
+
+CMake caches the option: pass ``-DISIGN_PLUS=off`` to return an existing build
+directory to the default.
+
+
 Building GPU capable ModEM with CMake
 ======================================
 

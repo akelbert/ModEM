@@ -437,6 +437,13 @@ contains
     else
        target_conv = get_convention(cname)
     end if
+    ! the primary reaches ModEM in ModEM's own time convention, e^{ISIGN*i*omega*t},
+    ! whatever the preset (the presets describe FWD1D's output files)
+    if (ISIGN > 0) then
+       target_conv%time_convention = TIME_POSITIVE
+    else
+       target_conv%time_convention = TIME_NEGATIVE
+    end if
     select case (trim(cfg%normalization))
     case ('modem'); target_conv%modem_normalize = .true.
     case ('none');  target_conv%modem_normalize = .false.
@@ -675,7 +682,8 @@ contains
           if (target_conv%modem_normalize) then
              d_air = grid%r(1)*1.0d3 - earth%r0
              Gnorm = 1.5d0 * sqrt(3.0d0/(4.0d0*PI)) * d_air
-             msfac = 1.0d0 / dcmplx(0.0d0, (2.0d0*PI/T(i))*MU_0*Gnorm)
+             ! 1/(-ISIGN*i*omega*mu0*G): E = -ISIGN*i*omega*mu0*(...) in e^{ISIGN*i*omega*t}
+             msfac = 1.0d0 / dcmplx(0.0d0, -ISIGN*(2.0d0*PI/T(i))*MU_0*Gnorm)
              Hsurf = msfac*Hsurf; Esurf = msfac*Esurf
           end if
        end if
@@ -1497,7 +1505,8 @@ contains
   function intrinsic_impedance(sigma, omega) result(z)
     real(8), intent(in) :: sigma, omega
     complex(8)          :: z
-    z = dcmplx(0.0d0, omega*MU_0) / sqrt(dcmplx(0.0d0, omega*MU_0*sigma))
+    ! e^{ISIGN*i*omega*t}: Z = -ISIGN*i*omega*mu0 / k, k = sqrt(-ISIGN*i*omega*mu0*sigma)
+    z = dcmplx(0.0d0, -ISIGN*omega*MU_0) / sqrt(dcmplx(0.0d0, -ISIGN*omega*MU_0*sigma))
   end function intrinsic_impedance
 
   ! * the impedance at the top of a layer (sigma, thickness h) over zb;
@@ -1506,8 +1515,9 @@ contains
     complex(8), intent(in) :: zb
     real(8), intent(in)    :: sigma, h, omega
     complex(8)             :: z, k, zeta, t, th
-    k    = sqrt(dcmplx(0.0d0, omega*MU_0*sigma))
-    zeta = dcmplx(0.0d0, omega*MU_0) / k
+    ! e^{ISIGN*i*omega*t}, as intrinsic_impedance
+    k    = sqrt(dcmplx(0.0d0, -ISIGN*omega*MU_0*sigma))
+    zeta = dcmplx(0.0d0, -ISIGN*omega*MU_0) / k
     if (real(k)*h > 300.0d0) then
        th = (1.0d0, 0.0d0)
     else
@@ -1871,12 +1881,14 @@ contains
     else
        call sourceField1d_s2(st%earth,st%lmax,c,st%Tsolve(iTx),st%ggrid,st%h1d,st%e1d)
     end if
-    call primary1d_native_to_modem(st%e1d, eMT, st%native, EGBERTKELBERT2012)
+    ! into ModEM's convention, e^{ISIGN*i*omega*t} (st%target_conv's time, P3); only the
+    ! time convention of the target is used here
+    call primary1d_native_to_modem(st%e1d, eMT, st%native, st%target_conv)
     if (st%target_conv%modem_normalize) then
        ! apply_modem_normalization's factor; d_air as in FWD1D
        d_air = st%ggrid%r(1)*1.0d3 - st%earth%r0
        Gnorm = 1.5_prec * sqrt(3.0_prec/(4.0_prec*PI)) * d_air
-       factor = 1.0_prec / dcmplx(0.0_prec, (2.0d0*PI/st%Tsolve(iTx))*MU_0*Gnorm)
+       factor = 1.0_prec / dcmplx(0.0_prec, -ISIGN*(2.0d0*PI/st%Tsolve(iTx))*MU_0*Gnorm)   ! 1/(-ISIGN*i*omega*mu0*G)
        eMT%x = factor*eMT%x ; eMT%y = factor*eMT%y ; eMT%z = factor*eMT%z
     end if
     ! east-west edges on a pole row have no length: not unknowns

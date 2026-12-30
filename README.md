@@ -467,6 +467,10 @@ shown to be physically accurate.**
 To build the spherical version, configure CMake with `-DBUILD_SPHERICAL=ON`; CMake prints a short
 summary of the spherical modes. (`-DFORCE_SPHERICAL` is no longer required.)
 
+The time convention is `exp(-i*omega*t)` (`ISIGN = -1`) by default; `-DISIGN_PLUS=ON` builds
+`exp(+i*omega*t)`. Data files carry their convention in the header and work with either build.
+See `docs/source/building_with_cmake.rst`.
+
 # Support
 
 Support for ModEM may be limited at times, but we will do our best to respond to

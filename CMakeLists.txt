@@ -12,6 +12,7 @@ option(FG "Build the Fine-Grained ModEM Version - (Only compatiable with SP2)" O
 option(USE_C_TIMERS "Use the C timers in ModEM_timers" OFF)
 option(BUILD_SPHERICAL "Specify whether to build Spherical Coordinate version of ModEM" OFF)
 option(MODEM_MEMORY "Compile the ModEM Memory utilitie and C memory routines" OFF)
+option(ISIGN_PLUS "Build with the time convention exp(+i*omega*t) (ISIGN = +1); the default is exp(-i*omega*t)" OFF)
 option(MF_GENERIC "MF: build the generic (grid-elements) forward operator, FWD_CtC, also in Cartesian coordinates" OFF)
 
 set(FORWARD_FORMULATION "SP2" CACHE STRING "Set the forward formulation: < MF | SP | SP2 >")
@@ -98,6 +99,14 @@ if (BUILD_SPHERICAL)
         message(STATUS "  (-DFORCE_SPHERICAL is no longer needed and has no effect.)")
     endif()
     add_compile_definitions(BUILD_SPHERICAL)
+endif()
+
+# The time convention: ISIGN in f90/UTILS/math_constants.f90
+if (ISIGN_PLUS)
+    message(STATUS "Time convention exp(+i*omega*t): ISIGN = +1 (-DISIGN_PLUS=ON)")
+    add_compile_definitions(ISIGN_PLUS)
+else()
+    message(STATUS "Time convention exp(-i*omega*t): ISIGN = -1 (the default; -DISIGN_PLUS=ON for +1)")
 endif()
 
 # The MF forward operator: the Cartesian one (FWD/modelOperator3D.f90 with

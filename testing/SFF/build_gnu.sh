@@ -9,6 +9,8 @@
 # into <build root>/gnu-<mf|sp>-<config>/ (Mod3DMT_MF, Mod3DMT_SP, ...).
 # FORM=MFG is MF with the generic operator in grid elements (-DMF_GENERIC=ON), into
 # <build root>/gnu-mfg-<config>/ (spherical MF uses it always).
+# ISIGN=+1 builds the time convention exp(+i omega t) (-DISIGN_PLUS=ON); the default
+# -1 passes -DISIGN_PLUS=OFF, so a reused build directory is never left at +1.
 #
 # Example (from Windows):  wsl bash testing/SFF/build_gnu.sh . build-test cart sph
 set -e
@@ -20,6 +22,11 @@ FORM=${FORM:-SP2}
 case $FORM in MF|SP|SP2|MFG) ;; *) echo "FORM must be MF, SP, SP2 or MFG"; exit 2 ;; esac
 FFORM=$FORM; GEN=""
 if [ "$FORM" = MFG ]; then FFORM=MF; GEN="-DMF_GENERIC=ON"; fi
+case ${ISIGN:--1} in
+    +1|1) GEN="$GEN -DISIGN_PLUS=ON" ;;
+    -1)   GEN="$GEN -DISIGN_PLUS=OFF" ;;
+    *) echo "ISIGN must be +1 or -1"; exit 2 ;;
+esac
 
 for cfg in $CONFIGS; do
     if [ "$FORM" = SP2 ]; then B="$ROOT/gnu-$cfg"; else B="$ROOT/gnu-$(echo $FORM | tr A-Z a-z)-$cfg"; fi

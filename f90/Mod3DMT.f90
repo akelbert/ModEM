@@ -67,6 +67,7 @@ program Mod3DMT
           call parseArgs('Mod3DMT',cUserDef)  
           ! OR readStartup(rFile_Startup,cUserDef)
           write(6,*)'I am a PARALLEL version'
+          write(6,'(a,sp,i2,a)') ' Time convention: ISIGN = ',ISIGN,' (exp(ISIGN*i*omega*t))'
           call process_optional_namelist(cUserDef)
           call Master_job_Distribute_userdef_control(cUserDef)
           open(ioMPI,file=cUserDef%wFile_MPI)
@@ -78,6 +79,7 @@ program Mod3DMT
       call parseArgs('Mod3DMT',cUserDef) ! OR readStartup(rFile_Startup,cUserDef)
       call process_optional_namelist(cUserDef)
       write(6,*)'I am a SERIAL version'
+      write(6,'(a,sp,i2,a)') ' Time convention: ISIGN = ',ISIGN,' (exp(ISIGN*i*omega*t))'
 #endif
  
       call ModEM_setup_IO(cUserDef % data_input_format, cUserDef % data_output_format, & ! Data Type
